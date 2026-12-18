@@ -1,0 +1,2467 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KanZap CRM - Gestão de WhatsApp em Kanban</title>
+    <!-- Carregamento do Tailwind CSS para estilização --><script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuração da fonte Inter (padrão) --><style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        
+        .kanban-column {
+            min-width: 300px;
+            max-width: 350px; 
+            flex: 1 1 300px;
+        }
+
+        /* Estilos personalizados para os balões e colunas */
+        .card-glow { box-shadow: 0 4px 12px rgba(100, 70, 150, 0.2); transition: transform 0.2s, box-shadow 0.2s; }
+        .card-glow:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(100, 70, 150, 0.3); }
+        .gradient-bg { 
+             /* Ajustado para tom roxo mais suave e corporativo */
+            background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%); 
+        }
+        .sortable-item { cursor: grab; }
+        .sortable-item:active { cursor: grabbing; }
+        .details-panel { transition: width 0.3s ease-in-out; }
+        .chat-panel { transition: width 0.3s ease-in-out; }
+        .flex-auto-min-0 { flex: 1 1 0%; min-width: 0; }
+        .drag-over-feedback {
+            border: 4px dashed #8b5cf6 !important;
+            background-color: rgba(139, 92, 246, 0.1);
+        }
+        
+        .quick-replies-sidebar {
+            transition: width 0.3s ease-in-out;
+            width: 300px; 
+            min-width: 250px;
+        }
+
+        /* Ajuste para o botão Ocultar Ficha */
+        .ficha-title {
+            padding-right: 130px; 
+            position: relative;
+        }
+        #details-modal > div {
+            display: flex;
+        }
+        #details-modal { z-index: 30; }
+        #column-management-modal, #quick-reply-management-modal, #qr-modal, #deadlines-modal { z-index: 40; } 
+        #confirm-modal { z-index: 50; }
+        
+        /* Estilo para abas do modal */
+        .tab-button.active {
+            border-bottom: 2px solid #7c3aed; /* indigo-600 */
+            color: #7c3aed;
+            font-weight: 600;
+        }
+        .tab-content {
+            padding-top: 1rem;
+        }
+        
+        /* NOVO ESTILO: Alinhamento da Ficha */
+        .client-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr); 
+            gap: 16px; /* gap-4 */
+        }
+        
+        /* Garante que o input utilize 100% da sua célula no grid de 2 colunas */
+        .client-grid input, .client-grid select, .client-grid textarea {
+            width: 100%;
+        }
+        
+        .client-field-group {
+            grid-column: span 1 / span 1; 
+        }
+
+        /* Estilo para o grupo de 3 campos (Endereço, Processo, Status) */
+        .client-triple-group {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+        }
+        /* Correção: Garante que os inputs dentro do triple group também ocupem 100% da célula */
+        .client-triple-group input, .client-triple-group select {
+            width: 100%;
+        }
+
+    </style>
+    <!-- Configuração do Tailwind para o modo dark --><script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        /* Material Design Dark Theme - Cinzas escuros em vez de preto puro */
+                        'primary-dark': '#121212',       /* Fundo mais escuro */
+                        'secondary-dark': '#1e293b',     /* slate-800 - Superfícies/Cards */
+                        'card-dark': '#334155',          /* slate-700 - Cards de Elevação */
+                        'text-dark': '#f1f5f9',          /* Texto principal */
+                        'purple-light': '#f3e8ff',       /* Fundo light mode */
+                        'chat-client-dark': '#374151',   /* gray-700/800 - Mensagem Cliente */
+                        'chat-lawyer-dark': '#5b21b6',   /* purple-900/indigo - Mensagem Advogado (Primary Color) */
+                        
+                        /* Cores de Destaque ajustadas para o roxo corporativo */
+                        'primary-purple': '#7c3aed',     /* Indigo-600 */
+                        'primary-purple-dark': '#5b21b6', /* Violet-900 */
+                        'success-green': '#10b981',      /* Emerald-500 */
+                        'danger-red': '#ef4444'          /* Red-500 */
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-purple-light dark:bg-primary-dark transition-colors duration-300">
+
+    <!-- Script de Inicialização e Lógica do Firebase/Firestore --><script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { 
+            getAuth, 
+            onAuthStateChanged, 
+            createUserWithEmailAndPassword, 
+            signInWithEmailAndPassword, 
+            signOut 
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { 
+            getFirestore, 
+            doc, 
+            getDoc, 
+            setDoc, 
+            updateDoc, 
+            onSnapshot, 
+            collection, 
+            query, 
+            deleteDoc, 
+            addDoc,
+            arrayUnion
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- VARIÁVEIS GLOBAIS FORNECIDAS PELO AMBIENTE OU PELO USUÁRIO ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-kanzap-app-id';
+        const CHAT_STORAGE_USER_ID = 'default-kanzap-user-id'; 
+        
+        // Configuração Firebase fornecida pelo usuário (usada como fallback)
+        const providedFirebaseConfig = {
+            // Preencha com os dados do SEU projeto Firebase (Console > Configurações do projeto > Seus apps)
+            apiKey: "SUA_API_KEY",
+            authDomain: "SEU_PROJETO.firebaseapp.com",
+            projectId: "SEU_PROJETO",
+            storageBucket: "SEU_PROJETO.firebasestorage.app",
+            messagingSenderId: "000000000000",
+            appId: "1:000000000000:web:0000000000000000"
+        };
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : providedFirebaseConfig;
+        
+        // --- VARIÁVEIS DE ESTADO DA APLICAÇÃO ---
+        let db;
+        let auth;
+        let userId = null;
+        let isAuthReady = false;
+        let unsubscribeChats = null;
+        let whatsappStatusInterval = null;
+        
+        // Mapeamento de cores (Baseado na nova paleta)
+        const colorMap = {
+            'red-500': '#ef4444',     /* Destaque para Alerta/Urgente */
+            'yellow-500': '#f59e0b',  /* Atenção */
+            'blue-500': '#3b82f6',    /* Neutro */
+            'green-500': '#10b981',   /* Sucesso/Fechado */
+            'purple-500': '#7c3aed',  /* Principal/Marca */
+            'gray-500': '#6b7280'     /* Neutro */
+        };
+        
+        // Estado local dos dados (chats, colunas)
+        let kanbanData = {
+            chats: [],
+            columns: [
+                { id: 'inbox', title: 'CAIXA DE ENTRADA 📥', color: 'bg-red-500', isFixed: true },
+                { id: 'aFazer', title: 'A Fazer 📞', color: 'bg-yellow-500' },
+                { id: 'qualificacao', title: 'Qualificação 📝', color: 'bg-blue-500' },
+                { id: 'proposta', title: 'Proposta Enviada 📧', color: 'bg-purple-500' },
+                { id: 'fechado', title: 'Fechado/Concluído ✅', color: 'bg-green-500' },
+            ],
+            quickReplies: [
+                { id: 'qr1', title: 'Saudação e Apresentação', text: 'Olá! Sou o(a) Dr(a). [Nome]. Como posso ajudar com seu caso?' },
+                { id: 'qr2', title: 'Solicitar Documentos', text: 'Por favor, envie seu CPF e endereço para iniciarmos a qualificação.' },
+                { id: 'qr3', title: 'Confirmação de Audiência', text: 'Tudo certo para a audiência marcada para [Data]? Confirme sua presença.' },
+                { id: 'qr4', title: 'Petição Protocolada', text: 'Sua petição foi protocolada! Em breve daremos mais detalhes.' },
+            ],
+        };
+        
+        let filterState = {
+            searchQuery: '',
+            unseen: 'Todas',
+            // MANTÉM hideGroups: true para iniciar ocultando grupos
+            hideGroups: true, 
+            dateFilter: 'Todas',
+        };
+
+        const THEME_KEY = 'kanzap_theme';
+        let currentTheme = localStorage.getItem(THEME_KEY) || 'light';
+
+        // Endereço do Servidor Backend
+        const WHATSAPP_API_ENDPOINT = 'http://localhost:3000/api/whatsapp'; 
+        
+        // --- FUNÇÕES DE UTILIDADE ---
+
+        /** Função para alternar entre modo dark e light */
+        window.toggleTheme = () => {
+            if (document.documentElement.classList.contains('dark')) {
+                document.documentElement.classList.remove('dark');
+                currentTheme = 'light';
+            } else {
+                document.documentElement.classList.add('dark');
+                currentTheme = 'dark';
+            }
+            localStorage.setItem(THEME_KEY, currentTheme);
+        };
+        
+        // Aplica o tema salvo ao carregar
+        if (currentTheme === 'dark') {
+            document.documentElement.classList.add('dark');
+        }
+        
+        /** Função para fechar o modal de detalhes ao pressionar ESC (UX/Acessibilidade) */
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !document.getElementById('details-modal').classList.contains('hidden')) {
+                closeChatDetailsModal();
+            }
+        });
+
+        /** Simulação de uma chamada real à API do WhatsApp via servidor Backend. */
+        async function callWhatsAppAPI(endpoint, data) {
+            console.log(`[API CALL] Chamando endpoint: ${WHATSAPP_API_ENDPOINT}/${endpoint}`);
+            try {
+                const dataWithUserId = { ...data, userId: userId }; 
+
+                const response = await fetch(`${WHATSAPP_API_ENDPOINT}/${endpoint}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(dataWithUserId)
+                });
+                
+                const result = await response.json(); 
+
+                if (!response.ok || !result.success) {
+                    console.error("[API ERROR DETAILS]", result.error);
+                    throw new Error(result.error || `Falha na API: Status HTTP ${response.status}`);
+                }
+                
+                return result;
+
+            } catch (error) {
+                console.error("Erro na integração com o WhatsApp:", error);
+                throw new Error(error.message || "Não foi possível conectar com o servidor do WhatsApp.");
+            }
+        }
+        
+        /** Atualiza o indicador de status do WhatsApp no Header (Indicação Visual) */
+        async function updateWhatsappStatusIndicator() {
+            const indicator = document.getElementById('whatsapp-status-indicator');
+            if (!indicator) return;
+
+            try {
+                const response = await fetch(`${WHATSAPP_API_ENDPOINT}/status`);
+                const result = await response.json();
+
+                let color = 'bg-gray-400';
+                let tooltip = 'Status: Desconhecido ou Inicializando.';
+                let icon = `<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+
+                if (result.status === 'ready') {
+                    color = 'bg-green-600'; // Cor mais profissional
+                    tooltip = 'WhatsApp Conectado';
+                    icon = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+                } else if (result.status === 'qr' && result.qrCode) {
+                    color = 'bg-yellow-500';
+                    tooltip = 'Aguardando Escaneamento QR Code';
+                    icon = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>`;
+                } else if (result.status === 'loading') {
+                    color = 'bg-blue-500 animate-pulse';
+                    tooltip = 'Cliente WhatsApp Inicializando...';
+                    icon = `<svg class="w-5 h-5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356-2A8.001 8.001 0 004.582 19.418M20 20v-5h-.581"></path></svg>`;
+                }
+
+                // Ajuste no tamanho do botão e no ícone
+                indicator.innerHTML = `
+                    <button onclick="openQRCodeModal()" class="p-3 rounded-full ${color} text-white transition-colors duration-300 shadow-md flex items-center justify-center" title="${tooltip}">
+                        ${icon}
+                    </button>
+                `;
+            } catch (error) {
+                // Erro de conexão com o backend
+                indicator.innerHTML = `
+                    <button onclick="openQRCodeModal()" class="p-3 rounded-full bg-red-600 text-white transition-colors duration-300 shadow-md flex items-center justify-center" title="Backend do WhatsApp Desconectado">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    </button>
+                `;
+            }
+        }
+        
+        /** Abre o modal de QR Code com status de conexão real do backend. */
+        window.openQRCodeModal = async () => {
+            const qrModal = document.getElementById('qr-modal');
+            const qrContent = document.getElementById('qr-content');
+            
+            qrContent.innerHTML = `
+                <div class="flex justify-between items-start mb-4">
+                    <h3 class="text-xl font-bold text-purple-700 dark:text-purple-400">Status da Conexão WhatsApp</h3>
+                    <button onclick="document.getElementById('qr-modal').classList.add('hidden')" class="text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors" title="Fechar">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+                <p id="qr-status" class="text-sm text-gray-500 dark:text-gray-400 mt-2 font-semibold">Aguardando resposta do servidor...</p>
+                <div id="qr-image-container" class="w-48 h-48 mx-auto my-4 border-4 border-gray-400 rounded-lg flex items-center justify-center p-4">
+                    <svg class="w-5 h-5 text-purple-500 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356-2A8.001 8.001 0 004.582 19.418M20 20v-5h-.581"></path></svg>
+                </div>
+            `;
+            qrModal.classList.remove('hidden');
+
+            try {
+                const response = await fetch(`${WHATSAPP_API_ENDPOINT}/status`);
+                const result = await response.json();
+
+                const qrImageContainer = document.getElementById('qr-image-container');
+                const qrStatus = document.getElementById('qr-status');
+                
+                if (result.status === 'ready') {
+                    qrImageContainer.innerHTML = `
+                        <svg class="w-16 h-16 text-green-600 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    `;
+                    qrStatus.textContent = 'Status: Conectado com Sucesso! O WhatsApp está pronto para enviar/receber.';
+                    showMessage('Conexão com WhatsApp estabelecida!', 'success');
+                } else if (result.status === 'qr' && result.qrCode) {
+                    qrImageContainer.innerHTML = `<img src="${result.qrCode}" alt="QR Code WhatsApp" class="w-full h-full object-contain">`;
+                    qrStatus.innerHTML = `Status: Aguardando Escaneamento. <br>1. Abra seu WhatsApp e vá em "Aparelhos Conectados". <br>2. Escaneie o QR Code.`;
+                    showMessage('Escaneie o QR Code para conectar o WhatsApp.', 'info');
+                } else {
+                    qrImageContainer.innerHTML = `
+                        <svg class="w-16 h-16 text-yellow-500 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></path></svg>
+                    `;
+                    qrStatus.textContent = 'Status: Aguardando Inicialização do Cliente.';
+                    showMessage('O servidor está inicializando o cliente WhatsApp.', 'info');
+                }
+                
+                updateWhatsappStatusIndicator();
+
+            } catch (error) {
+                console.error("Erro ao obter status da API:", error);
+                document.getElementById('qr-image-container').innerHTML = `
+                    <svg class="w-16 h-16 text-red-600 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                `;
+                document.getElementById('qr-status').textContent = `Erro de Conexão com o Backend: ${error.message}`;
+                showMessage('Falha ao conectar ao servidor backend do WhatsApp.', 'error');
+                
+                updateWhatsappStatusIndicator();
+            }
+        };
+
+        // Função para exibir mensagens na UI (substitui alert() e confirm())
+        function showMessage(message, type = 'info') {
+            const container = document.getElementById('message-container');
+            // Corrigido para usar cores Tailwind padronizadas
+            const color = type === 'success' ? 'bg-green-600' : type === 'error' ? 'bg-red-600' : 'bg-blue-600'; 
+            const html = `
+                <div class="${color} text-white p-3 rounded-lg shadow-xl mb-4 transition-opacity duration-300 opacity-100">
+                    ${message}
+                </div>
+            `;
+            container.innerHTML = html;
+            setTimeout(() => {
+                // Remove a mensagem após um tempo
+                container.innerHTML = '';
+            }, 5000);
+        }
+
+        // Função para exibir modal de confirmação (Substitui window.confirm)
+        function confirmModal(message, onConfirm) {
+            const modal = document.getElementById('confirm-modal');
+            
+            document.getElementById('confirm-modal-message').textContent = message;
+            
+            const btnConfirm = document.getElementById('confirm-modal-confirm');
+            btnConfirm.onclick = () => {
+                onConfirm();
+                modal.classList.add('hidden');
+            };
+
+            document.getElementById('confirm-modal-cancel').onclick = () => {
+                modal.classList.add('hidden');
+            };
+
+            modal.classList.remove('hidden');
+        }
+
+
+        // --- FIREBASE/FIRESTORE INIT E FUNÇÕES DE DADOS ---
+
+        async function initFirebase() {
+            try {
+                if (Object.keys(firebaseConfig).length > 0) {
+                    const app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    
+                    // Listener de Estado de Autenticação
+                    onAuthStateChanged(auth, (user) => {
+                        if (user) {
+                            userId = user.uid;
+                            isAuthReady = true;
+                            
+                            document.getElementById('auth-screen').classList.add('hidden');
+                            document.getElementById('main-app-container').classList.remove('hidden');
+                            
+                            // NOVO: Inicia o polling do status do WhatsApp (Erro 3)
+                            updateWhatsappStatusIndicator();
+                            whatsappStatusInterval = setInterval(updateWhatsappStatusIndicator, 10000); // A cada 10 segundos
+
+                            loadKanbanColumns().then(() => {
+                                loadQuickReplies().then(() => {
+                                    // A LEITURA DOS CHATS COMEÇA AQUI APÓS O LOGIN
+                                    startDataListener();
+                                });
+                            });
+                        } else {
+                            userId = null;
+                            isAuthReady = true; 
+                            
+                            // NOVO: Para o polling ao fazer logout
+                            if (whatsappStatusInterval) {
+                                clearInterval(whatsappStatusInterval);
+                                whatsappStatusInterval = null;
+                            }
+                            
+                            document.getElementById('auth-screen').classList.remove('hidden');
+                            document.getElementById('main-app-container').classList.add('hidden');
+                        }
+                    });
+                } else {
+                    showMessage("Firebase Configuração não encontrada. O app não terá persistência.", 'error');
+                    isAuthReady = true;
+                }
+            } catch (error) {
+                console.error("Erro ao inicializar Firebase:", error);
+                showMessage(`Erro ao inicializar Firebase: ${error.message}`, 'error');
+                isAuthReady = true;
+            }
+        }
+
+        // --- FUNÇÕES DE AUTENTICAÇÃO, DADOS, RENDERIZAÇÃO E UX (MANTIDAS) ---
+
+        window.toggleAuthMode = () => {
+            const authForm = document.getElementById('auth-form');
+            const isLogin = authForm.dataset.mode === 'login';
+
+            authForm.dataset.mode = isLogin ? 'register' : 'login';
+            document.getElementById('auth-form-title').textContent = isLogin ? 'Criar Nova Conta' : 'Acessar o KanZap';
+            document.getElementById('auth-button').textContent = isLogin ? 'Registrar' : 'Entrar';
+            document.getElementById('toggle-auth-link').textContent = isLogin ? 'Já tem conta? Entrar' : 'Não tem conta? Registrar';
+        }
+
+        window.handleAuthSubmit = async (event) => {
+            event.preventDefault();
+            const form = document.getElementById('auth-form');
+            const email = form.elements['auth-email'].value;
+            const password = form.elements['auth-password'].value;
+            const mode = form.dataset.mode;
+
+            if (!email || !password) {
+                return showMessage('Preencha e-mail e senha.', 'error');
+            }
+            
+            try {
+                if (mode === 'register') {
+                    await createUserWithEmailAndPassword(auth, email, password);
+                    showMessage('Registro realizado com sucesso! Bem-vindo(a).', 'success');
+                } else {
+                    await signInWithEmailAndPassword(auth, email, password);
+                    showMessage('Login realizado com sucesso!', 'success');
+                }
+            } catch (error) {
+                console.error("Erro de autenticação:", error);
+                const errorMessage = error.message.replace('Firebase: Error (auth/', '').replace(').', '');
+                showMessage(`Erro: ${errorMessage}`, 'error');
+            }
+        }
+
+        window.signOutUser = async () => {
+            try {
+                await signOut(auth);
+                showMessage('Você foi desconectado(a).', 'info');
+            } catch (error) {
+                console.error("Erro ao fazer logout:", error);
+                showMessage(`Erro ao sair: ${error.message}`, 'error');
+            }
+        }
+
+
+        // --- FUNÇÕES DE DADOS ---
+
+        /** Obtém a referência da coleção de chats do usuário */
+        function getUserChatsCollectionRef() {
+            if (!db || !userId) return null;
+            
+            // CORREÇÃO DEVIDA AO CENÁRIO MONOUSUÁRIO (Usa o ID Fixo do Backend)
+            return collection(db, `artifacts/${appId}/users/${CHAT_STORAGE_USER_ID}/kanzap_chats`);
+        }
+        
+        /** Obtém a referência do documento do chat */
+        function getChatDocRef(chatId) {
+             if (!db || !userId) return null;
+             // CORREÇÃO DEVIDA AO CENÁRIO MONOUSUÁRIO
+             return doc(db, `artifacts/${appId}/users/${CHAT_STORAGE_USER_ID}/kanzap_chats`, chatId);
+        }
+
+        /** Obtém a referência do documento de configuração do Kanban (Colunas e Respostas Rápidas) */
+        function getKanbanConfigRef() {
+            if (!db || !userId) return null;
+            return doc(db, `artifacts/${appId}/users/${userId}/settings/kanban_config`);
+        }
+
+        /** Carrega as configurações das colunas do Firestore */
+        async function loadKanbanColumns() {
+            const configRef = getKanbanConfigRef();
+            if (!configRef) return;
+
+            try {
+                const docSnap = await getDoc(configRef);
+                
+                const fixedInbox = kanbanData.columns.find(c => c.id === 'inbox');
+                let loadedColumns = fixedInbox ? [fixedInbox] : []; 
+                
+                if (docSnap.exists() && docSnap.data().columns && Array.isArray(docSnap.data().columns)) {
+                    const userColumns = docSnap.data().columns.filter(c => !c.isFixed);
+                    loadedColumns = [...loadedColumns, ...userColumns];
+                }
+                
+                kanbanData.columns = loadedColumns;
+
+                if (!docSnap.exists() || !docSnap.data().columns) {
+                    await saveKanbanColumns(false); 
+                }
+
+            } catch (e) {
+                console.error("Erro ao carregar configurações do Kanban:", e);
+                showMessage(`Erro ao carregar colunas: ${e.message}`, 'error');
+            }
+        }
+
+        /** Salva as configurações das colunas no Firestore */
+        async function saveKanbanColumns(showNotification = true) {
+            if (!isAuthReady || !userId) return;
+            const configRef = getKanbanConfigRef();
+            if (!configRef) return;
+            
+            const columnsToSave = kanbanData.columns;
+
+            try {
+                await setDoc(configRef, { columns: columnsToSave }, { merge: true });
+                if (showNotification) {
+                    showMessage("Colunas salvas com sucesso!", 'success');
+                }
+                renderKanban();
+            } catch (e) {
+                console.error("Erro ao salvar colunas:", e);
+                showMessage(`Erro ao salvar colunas: ${e.message}`, 'error');
+            }
+        }
+        
+        /** Carrega as mensagens rápidas do Firestore */
+        async function loadQuickReplies() {
+            const configRef = getKanbanConfigRef();
+            if (!configRef) return;
+
+            try {
+                const docSnap = await getDoc(configRef);
+                if (docSnap.exists() && docSnap.data().quickReplies && Array.isArray(docSnap.data().quickReplies)) {
+                    kanbanData.quickReplies = docSnap.data().quickReplies.map(qr => ({
+                        id: qr.id,
+                        title: qr.title || qr.text.substring(0, 30).trim() + '...',
+                        text: qr.text
+                    }));
+                } else {
+                    await saveQuickReplies(false); 
+                }
+            } catch (e) {
+                console.error("Erro ao carregar mensagens rápidas:", e);
+                showMessage(`Erro ao carregar mensagens rápidas: ${e.message}`, 'error');
+            }
+        }
+
+        /** Salva as mensagens rápidas no Firestore */
+        async function saveQuickReplies(showNotification = true) {
+            if (!isAuthReady || !userId) return;
+            const configRef = getKanbanConfigRef();
+            if (!configRef) return;
+
+            try {
+                await setDoc(configRef, { quickReplies: kanbanData.quickReplies }, { merge: true });
+                if (showNotification) {
+                    showMessage("Mensagens rápidas salvas!", 'success');
+                }
+            } catch (e) {
+                console.error("Erro ao salvar mensagens rápidas:", e);
+                showMessage(`Erro ao salvar mensagens rápidas: ${e.message}`, 'error');
+            }
+        }
+
+        /** Funções para atualizar o estado de filtro (UX 1/2) */
+        window.updateSearchQuery = (event) => {
+            filterState.searchQuery = event.target.value.toLowerCase();
+            renderKanban();
+        };
+
+        window.setUnseenFilter = (filter) => {
+            filterState.unseen = filter;
+            document.querySelectorAll('.unseen-btn').forEach(btn => {
+                const btnFilter = btn.getAttribute('data-filter');
+                if (btnFilter === filter) {
+                    btn.classList.add('bg-purple-600', 'text-white');
+                    btn.classList.remove('bg-gray-100', 'text-gray-600', 'hover:bg-gray-200');
+                } else {
+                    btn.classList.remove('bg-purple-600', 'text-white');
+                    btn.classList.add('bg-gray-100', 'text-gray-600', 'hover:bg-gray-200');
+                }
+            });
+            renderKanban();
+        };
+
+        // CORRIGIDO: Lógica do toggleHideGroups para funcionar como um switch on/off
+        window.toggleHideGroups = () => {
+            filterState.hideGroups = !filterState.hideGroups;
+            
+            // A função é chamada no onload() para definir o estado inicial (true) e aplicar o estilo
+            // Quando chamada pelo clique, inverte o estado e aplica o estilo correspondente
+            const btn = document.getElementById('toggle-hide-groups');
+            if (filterState.hideGroups) {
+                btn.classList.add('bg-purple-600', 'text-white');
+                btn.classList.remove('bg-gray-100', 'text-gray-600', 'hover:bg-gray-200');
+            } else {
+                btn.classList.remove('bg-purple-600', 'text-white');
+                btn.classList.add('bg-gray-100', 'text-gray-600', 'hover:bg-gray-200');
+            }
+            renderKanban();
+        };
+        
+        window.setDateFilter = (event) => {
+            filterState.dateFilter = event.target.value;
+            renderKanban();
+        }
+
+
+        /** Inicia o listener em tempo real para os chats */
+        function startDataListener() {
+            if (unsubscribeChats) unsubscribeChats();
+            const chatsColRef = getUserChatsCollectionRef();
+            if (!chatsColRef) return;
+
+            const q = query(chatsColRef);
+
+            unsubscribeChats = onSnapshot(q, (snapshot) => {
+                kanbanData.chats = snapshot.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data(),
+                    clientData: {
+                        ...doc.data().clientData,
+                        notifications: doc.data().clientData?.notifications || [],
+                        notes: doc.data().clientData?.notes || [], 
+                        // NOVO: Inicializa mensagens favoritas
+                        pinnedMessages: doc.data().clientData?.pinnedMessages || [], 
+                    },
+                    lastActive: doc.data().lastActive && doc.data().lastActive.toDate ? doc.data().lastActive.toDate() : new Date(),
+                    contactType: doc.data().contactType || (doc.data().contactId?.includes('@g.us') ? 'Grupo' : 'Contato'),
+                    isGroup: doc.data().contactType === 'Grupo' || doc.data().contactId?.includes('@g.us') || false,
+                }));
+                
+                console.log(`[FRONTEND] ${kanbanData.chats.length} chats carregados do Firestore.`);
+                renderKanban();
+
+                // Se o modal de detalhes estiver aberto, re-renderiza para refletir mudanças em tempo real
+                if (currentChatId) {
+                    const updatedChat = kanbanData.chats.find(c => c.id === currentChatId);
+                    if (updatedChat) {
+                        currentChat = updatedChat;
+                        // Força a re-renderização do painel de detalhes (para as anotações/pins)
+                        renderDetailsModalContent(); 
+                        renderChatHistory(currentChat.chatHistory || []); 
+                    } else {
+                        // Se o chat foi excluído no backend, fecha o modal
+                        closeChatDetailsModal();
+                    }
+                }
+            }, (error) => {
+                console.error("Erro no listener do Firestore:", error);
+                showMessage(`Erro ao carregar dados em tempo real: ${error.message}`, 'error');
+            });
+        }
+
+        /** Adiciona um novo chat/balão ao Firestore (Simulando uma nova mensagem de um cliente). */
+        window.addNewChat = async () => {
+            if (!isAuthReady || !userId) {
+                showMessage("Aguardando autenticação...", 'info');
+                return;
+            }
+            const inboxColumnId = kanbanData.columns.find(c => c.id === 'inbox')?.id || kanbanData.columns[0]?.id;
+            if (!inboxColumnId) {
+                 return showMessage("Nenhuma coluna de entrada definida. Algo errado com a configuração.", 'error');
+            }
+            
+            const uniqueId = Math.random().toString(36).substring(2, 7);
+            const contactName = `Cliente #${uniqueId.toUpperCase()}`;
+            const contactId = `55119${Math.floor(Math.random() * 900000000) + 100000000}@c.us`;
+            const contactType = 'Contato';
+            const timestamp = new Date().toISOString();
+            
+            const newChat = {
+                contactName: contactName,
+                status: inboxColumnId,
+                contactType: contactType,
+                contactId: contactId, 
+                lastMessage: 'Primeira mensagem do cliente chegou.',
+                lastActive: new Date(),
+                isNew: true,
+                isGroup: false,
+                clientData: {
+                    fullName: contactName,
+                    description: 'Chat recém-sincronizado. Verifique a necessidade jurídica.',
+                    caseStatus: 'Em Análise',
+                    notifications: [],
+                    notes: [], 
+                    pinnedMessages: [], // NOVO: Inicializa pins
+                },
+                chatHistory: [
+                    { role: 'client', message: 'Olá! Vi seu anúncio. Preciso de ajuda.', timestamp: timestamp }
+                ]
+            };
+
+            try {
+                const chatsColRef = getUserChatsCollectionRef();
+                await addDoc(chatsColRef, newChat); 
+                showMessage(`Novo cliente "${contactName}" sincronizado e adicionado à CAIXA DE ENTRADA!`, 'success');
+            } catch (e) {
+                console.error("Erro ao adicionar documento: ", e);
+                showMessage(`Erro ao adicionar chat: ${e.message}`, 'error');
+            }
+        };
+
+        /** Atualiza um chat existente no Firestore */
+        window.updateChat = async (chatId, updates) => {
+            if (!isAuthReady || !userId) return;
+            
+            if (updates['contactType']) {
+                updates.isGroup = updates['contactType'] === 'Grupo';
+            }
+
+            try {
+                const chatDocRef = getChatDocRef(chatId);
+                await updateDoc(chatDocRef, updates);
+            } catch (e) {
+                console.error("Erro ao atualizar documento: ", e);
+                showMessage(`Erro ao atualizar chat: ${e.message}`, 'error');
+            }
+        };
+
+        /** EXCLUIR CHAT (REMOVIDO)
+        window.handleDeleteChat = () => {
+            if (!currentChatId || !currentChat) return;
+            
+            const message = `Tem certeza que deseja EXCLUIR o chat e todo o histórico de conversas do cliente "${currentChat.contactName}"? Esta ação é irreversível.`;
+
+            confirmModal(message, async () => {
+                await deleteChat(currentChatId);
+            });
+        };
+
+        Função final de exclusão (REMOVIDA)
+        async function deleteChat(chatId) {
+             if (!isAuthReady || !userId) return;
+             
+             try {
+                const chatDocRef = getChatDocRef(chatId);
+                await deleteDoc(chatDocRef); 
+                closeChatDetailsModal(); 
+                showMessage(`Chat do cliente "${currentChat.contactName}" excluído com sucesso!`, 'success');
+             } catch (e) {
+                 console.error("Erro ao excluir chat: ", e);
+                 showMessage(`Erro ao excluir chat: ${e.message}`, 'error');
+             }
+        }
+        */
+
+
+        // --- FUNÇÕES DE RENDERIZAÇÃO E UI ---
+        
+        /** Função utilitária para aplicar o filtro de data */
+        function applyDateFilter(chat) {
+            if (filterState.dateFilter === 'Todas') return true;
+            
+            const now = new Date();
+            const lastActiveDate = chat.lastActive instanceof Date ? chat.lastActive : new Date(chat.lastActive);
+            const diffTime = now.getTime() - lastActiveDate.getTime();
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+            if (filterState.dateFilter === 'Hoje') {
+                return diffDays <= 1; 
+            } else if (filterState.dateFilter === '7dias') {
+                return diffDays <= 7;
+            } else if (filterState.dateFilter === '30dias') {
+                return diffDays <= 30;
+            }
+            return true;
+        }
+
+        /** Renderiza o Kanban board completo (INCLUI LÓGICA DE FILTRAGEM - UX 1) */
+        function renderKanban() {
+            const container = document.getElementById('kanban-board');
+            if (!container) return;
+            
+            let filteredChats = kanbanData.chats;
+
+            if (filterState.searchQuery) {
+                const query = filterState.searchQuery;
+                filteredChats = filteredChats.filter(chat => 
+                    chat.contactName.toLowerCase().includes(query) ||
+                    chat.lastMessage.toLowerCase().includes(query) ||
+                    chat.contactType.toLowerCase().includes(query)
+                );
+            }
+
+            if (filterState.hideGroups) {
+                 filteredChats = filteredChats.filter(chat => !chat.isGroup);
+            }
+            
+            if (filterState.unseen === 'Não Lidas') {
+                 filteredChats = filteredChats.filter(chat => chat.isNew);
+            }
+
+            filteredChats = filteredChats.filter(applyDateFilter);
+
+
+            const fixedInbox = kanbanData.columns.find(c => c.id === 'inbox');
+            const otherColumns = kanbanData.columns.filter(c => c.id !== 'inbox');
+            const orderedColumns = fixedInbox ? [fixedInbox, ...otherColumns] : otherColumns;
+
+
+            container.innerHTML = '';
+            
+            orderedColumns.forEach(column => {
+                const chatsInColumn = filteredChats
+                    .filter(chat => chat.status === column.id)
+                    .sort((a, b) => {
+                        if (b.isNew && !a.isNew) return 1;
+                        if (a.isNew && !b.isNew) return -1;
+                        const dateA = a.lastActive instanceof Date ? a.lastActive.getTime() : new Date(a.lastActive).getTime();
+                        const dateB = b.lastActive instanceof Date ? b.lastActive.getTime() : new Date(b.lastActive).getTime();
+                        return dateB - dateA;
+                    }); 
+                
+                let columnDiv = document.getElementById(`column-${column.id}`);
+                if (!columnDiv) {
+                    columnDiv = document.createElement('div');
+                    columnDiv.id = `column-${column.id}`;
+                    columnDiv.setAttribute('ondragover', 'allowDrop(event)');
+                    columnDiv.setAttribute('ondragenter', 'handleDragEnter(event)');
+                    columnDiv.setAttribute('ondragleave', 'handleDragLeave(event)');
+                    columnDiv.setAttribute('ondrop', `drop(event, '${column.id}')`);
+                    
+                    columnDiv.className = 'kanban-column flex-shrink-0 p-3 rounded-xl bg-gray-200 dark:bg-secondary-dark transition-colors duration-300 shadow-md';
+                    
+                    columnDiv.innerHTML = `
+                        <div class="flex justify-between items-center mb-3">
+                            <h2 class="font-bold text-lg dark:text-text-dark text-gray-700">${column.title}</h2>
+                            <span class="px-2 py-0.5 text-xs font-semibold rounded-full text-white ${column.color}" id="count-${column.id}">0</span>
+                        </div>
+                        <div id="chats-${column.id}" class="space-y-3 min-h-20">
+                            <!-- Chats (Balões) serão inseridos aqui -->
+                        </div>
+                    `;
+                    container.appendChild(columnDiv);
+                } else {
+                    columnDiv.querySelector('h2').textContent = column.title;
+                    columnDiv.querySelector(`#count-${column.id}`).textContent = chatsInColumn.length;
+                    columnDiv.querySelector(`#count-${column.id}`).className = `px-2 py-0.5 text-xs font-semibold rounded-full text-white ${column.color}`;
+                }
+                
+                const chatsContainer = columnDiv.querySelector(`#chats-${column.id}`);
+                chatsContainer.innerHTML = ''; 
+                chatsInColumn.forEach(chat => {
+                    chatsContainer.appendChild(createChatCard(chat, column.color.replace('bg-', '')));
+                });
+            });
+            
+            const currentColumnIds = kanbanData.columns.map(c => `column-${c.id}`);
+            Array.from(container.children).forEach(child => {
+                if (child.id.startsWith('column-') && !currentColumnIds.includes(child.id)) {
+                    container.removeChild(child);
+                }
+            });
+        }
+
+        /** Cria o HTML de um único balão/card de chat (Indicação Visual de Status) */
+        function createChatCard(chat, borderColorClass) {
+            const card = document.createElement('div');
+            card.id = chat.id;
+            card.draggable = true;
+            card.setAttribute('ondragstart', 'drag(event)');
+            card.setAttribute('onclick', `openChatDetailsModal('${chat.id}')`);
+            
+            const notificationCount = chat.clientData.notifications.length;
+            
+            // Lógica de Lembretes (Integração de Notificações - Lembretes)
+            let hasUrgentNotif = false;
+            let soonestNotifTime = Infinity;
+
+            chat.clientData.notifications.forEach(notif => {
+                const notifTime = new Date(notif.dateTime).getTime();
+                const now = new Date().getTime();
+                const diffDays = (notifTime - now) / (1000 * 60 * 60 * 24);
+                
+                if (notifTime > now && diffDays <= 7 && notifTime < soonestNotifTime) {
+                    soonestNotifTime = notifTime;
+                    hasUrgentNotif = true;
+                }
+            });
+
+            const notificationIcon = notificationCount > 0 
+                ? `<span class="text-xs font-bold text-red-600 dark:text-red-400">🔔 ${notificationCount}</span>`
+                : '';
+            
+            const urgentIcon = hasUrgentNotif 
+                ? `<span class="text-xs font-bold text-orange-600 dark:text-orange-400">🚨 Prazo Próximo</span>`
+                : '';
+            
+            const isNewBadge = chat.isNew 
+                ? `<span class="text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5 animate-pulse">NOVA</span>`
+                : '';
+            
+            const borderHexColor = colorMap[borderColorClass] || '#8b5cf6';
+            
+            const cardStyle = chat.isNew 
+                ? 'bg-red-50 dark:bg-secondary-dark/80 p-4 rounded-xl cursor-pointer card-glow border-t-4 border-red-500 shadow-lg hover:border-red-600 dark:text-text-dark transition-colors duration-200'
+                : 'bg-white dark:bg-secondary-dark p-4 rounded-xl cursor-pointer card-glow border-t-4 hover:border-600 dark:text-text-dark transition-colors duration-200';
+
+            card.className = cardStyle;
+            card.style.borderTopColor = borderHexColor;
+
+            card.innerHTML = `
+                <h3 class="font-bold text-lg mb-1 flex justify-between items-center dark:text-text-dark text-ellipsis">
+                    <span class="truncate max-w-[70%]">${chat.contactName}</span>
+                    ${isNewBadge}
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">Tipo: ${chat.contactType}</p>
+                <div class="text-sm text-gray-600 dark:text-gray-300 italic mb-2">
+                    <p class="truncate">${chat.lastMessage}</p>
+                </div>
+                <div class="flex justify-between items-center text-xs text-gray-400 dark:text-gray-500 pt-2 border-t border-gray-100 dark:border-gray-700">
+                    <span>${new Date(chat.lastActive).toLocaleDateString('pt-BR')}</span>
+                    <div class="flex space-x-2">
+                        ${urgentIcon}
+                        ${notificationIcon}
+                    </div>
+                </div>
+            `;
+            return card;
+        }
+
+        // --- LÓGICA DRAG & DROP DO KANBAN ---
+
+        window.allowDrop = (ev) => {
+            ev.preventDefault();
+        };
+        
+        window.handleDragEnter = (ev) => {
+            ev.preventDefault();
+            const targetColumn = ev.target.closest('.kanban-column');
+            if (targetColumn) {
+                targetColumn.classList.add('drag-over-feedback');
+            }
+        };
+
+        window.handleDragLeave = (ev) => {
+            const targetColumn = ev.target.closest('.kanban-column');
+            if (targetColumn) {
+                targetColumn.classList.remove('drag-over-feedback');
+            }
+        };
+
+
+        window.drag = (ev) => {
+            const chatToDrag = kanbanData.chats.find(c => c.id === ev.target.id);
+            if (chatToDrag && chatToDrag.status === 'inbox') {
+                 ev.dataTransfer.setData("clearIsNew", true);
+            }
+            ev.dataTransfer.setData("chatId", ev.target.id);
+        };
+
+        window.drop = (ev, newStatus) => {
+            ev.preventDefault();
+            const chatId = ev.dataTransfer.getData("chatId");
+            const clearIsNew = ev.dataTransfer.getData("clearIsNew");
+            
+            const targetColumn = ev.target.closest('.kanban-column');
+            if (targetColumn) {
+                targetColumn.classList.remove('drag-over-feedback');
+            }
+
+            const updates = { status: newStatus };
+            
+            if (clearIsNew) {
+                 updates.isNew = false;
+            }
+
+            if (chatId) {
+                updateChat(chatId, updates); 
+            }
+        };
+
+        // --- LÓGICA DE GERENCIAMENTO DE COLUNAS ---
+        
+        let draggedCol = null;
+
+        window.openColumnModal = () => {
+            if (!isAuthReady || !userId) return showMessage("Aguardando autenticação...", 'info');
+            resetColumnForm();
+            renderColumnListInModal();
+            document.getElementById('column-management-modal').classList.remove('hidden');
+        };
+
+        window.closeColumnModal = () => {
+            document.getElementById('column-management-modal').classList.add('hidden');
+            resetColumnForm();
+        };
+        
+        window.handleDragStart = (e) => {
+            if (e.target.dataset.fixed === 'true') {
+                e.preventDefault();
+                return;
+            }
+            draggedCol = e.target;
+            e.dataTransfer.effectAllowed = 'move';
+        };
+
+        window.handleDragOver = (e) => {
+            e.preventDefault();
+            const target = e.target.closest('.sortable-item');
+            if (!target || target.dataset.fixed === 'true' || draggedCol === target) {
+                 return;
+            }
+            
+            const list = document.getElementById('column-list');
+            const targetRect = target.getBoundingClientRect();
+            
+            if (e.clientY > targetRect.top + targetRect.height / 2) {
+                list.insertBefore(draggedCol, target.nextSibling);
+            } else {
+                list.insertBefore(draggedCol, target);
+            }
+        };
+
+
+        window.handleDragEnd = () => {
+            draggedCol = null;
+            
+            const fixedColumn = kanbanData.columns.find(c => c.id === 'inbox');
+            
+            const list = document.getElementById('column-list');
+            const newOrderIds = Array.from(list.children)
+                .filter(item => item.dataset.colId && item.dataset.fixed !== 'true')
+                .map(item => item.dataset.colId);
+            
+            const userColumns = newOrderIds.map(id => kanbanData.columns.find(col => col.id === id)).filter(Boolean);
+            
+            kanbanData.columns = [fixedColumn, ...userColumns];
+            
+            saveKanbanColumns();
+        };
+
+
+        function renderColumnListInModal() {
+            const list = document.getElementById('column-list');
+            
+            const editableColumns = kanbanData.columns.filter(col => !col.isFixed);
+
+            const fixedColumn = kanbanData.columns.find(col => col.id === 'inbox');
+            const fixedHtml = fixedColumn ? `
+                 <div data-col-id="${fixedColumn.id}" data-fixed="true" class="p-3 bg-red-100 dark:bg-red-900/50 rounded-lg shadow-sm border-l-4 border-red-500 mb-3 opacity-70 cursor-not-allowed">
+                    <p class="font-bold text-red-700 dark:text-red-400">${fixedColumn.title} (Fixo)</p>
+                    <p class="text-xs text-gray-600 dark:text-gray-400">Esta coluna é a entrada de todas as novas conversas e não pode ser removida ou editada.</p>
+                </div>
+                <h3 class="text-xl font-semibold mb-3 border-b pb-2 text-purple-600 dark:text-purple-300 dark:border-gray-700">Arraste para Reordenar e Gerenciar</h3>
+            ` : '';
+            
+            const editableHtml = editableColumns.map(col => {
+                const colorId = col.color.replace('bg-', '');
+                const isFixed = col.isFixed ? 'true' : 'false';
+
+                return `
+                    <div data-col-id="${col.id}" draggable="${!col.isFixed}" data-fixed="${isFixed}" ondragstart="handleDragStart(event)" ondragover="handleDragOver(event)" ondragend="handleDragEnd(event)" class="sortable-item flex justify-between items-center p-3 bg-gray-100 dark:bg-secondary-dark rounded-lg shadow-sm border-l-4 border-500 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors ${col.isFixed ? 'cursor-not-allowed opacity-60' : 'cursor-grab'}" 
+                        style="border-left-color: ${colorMap[colorId] || '#8b5cf6'};">
+                        
+                        <div class="flex items-center space-x-3">
+                            <svg class="w-5 h-5 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                            <span class="font-medium dark:text-text-dark">${col.title}</span>
+                        </div>
+                        <div class="space-x-2">
+                            <button type="button" onclick="editColumn('${col.id}')" ${col.isFixed ? 'disabled' : ''} class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-400 p-1 rounded-full hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" title="Editar">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                            </button>
+                            <button type="button" onclick="handleRemoveColumn('${col.id}')" ${col.isFixed ? 'disabled' : ''} class="text-red-500 hover:text-red-700 dark:hover:text-red-400 p-1 rounded-full hover:bg-red-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50" title="Remover">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            list.innerHTML = fixedHtml + editableHtml;
+        }
+        
+        window.addColumnOrSave = (event) => {
+            event.preventDefault();
+            const form = document.getElementById('column-form');
+            const editingId = form.dataset.editingId;
+            const title = form.elements['col-title'].value.trim();
+            const colorClass = form.elements['col-color'].value;
+
+            if (!title || !colorClass) {
+                return showMessage("Preencha o Título e a Cor da coluna.", 'error');
+            }
+
+            let id = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+            id = id.substring(0, 10);
+            let uniqueId = id;
+            let counter = 1;
+            // Verifica a unicidade apenas em colunas não-fixas
+            while (kanbanData.columns.filter(c => !c.isFixed).some(c => c.id === uniqueId && c.id !== editingId)) {
+                uniqueId = `${id}${counter}`;
+                counter++;
+            }
+            id = uniqueId;
+
+            if (editingId) {
+                const index = kanbanData.columns.findIndex(c => c.id === editingId);
+                if (index !== -1 && !kanbanData.columns[index].isFixed) {
+                    // Preserva a ID original no caso de edição de título, para evitar mover chats
+                    kanbanData.columns[index].title = title;
+                    kanbanData.columns[index].color = colorClass;
+                    showMessage(`Coluna ${title} editada!`, 'success');
+                }
+            } else {
+                // ADICIONAR (sempre adiciona como não-fixa)
+                kanbanData.columns.push({ id: id, title, color: colorClass, isFixed: false });
+                showMessage(`Coluna ${title} adicionada!`, 'success');
+            }
+
+            saveKanbanColumns();
+            resetColumnForm();
+            renderColumnListInModal();
+        };
+
+        window.handleRemoveColumn = (columnId) => {
+            const column = kanbanData.columns.find(c => c.id === columnId);
+            if (!column || column.isFixed) return showMessage("Esta coluna é fixa e não pode ser removida.", 'error');
+
+            const chatsToMove = kanbanData.chats.filter(c => c.status === columnId).length;
+            const firstMovableColumn = kanbanData.columns.find(c => c.id !== columnId && !c.isFixed) || kanbanData.columns.find(c => c.isFixed);
+            
+            let targetColumnName = firstMovableColumn ? firstMovableColumn.title : 'Nenhuma';
+
+            const message = `Tem certeza que deseja remover a coluna "${column.title}"? \n${chatsToMove} chats serão movidos para a primeira coluna disponível (${targetColumnName}).`;
+
+            confirmModal(message, () => {
+                removeColumn(columnId, firstMovableColumn);
+            });
+        }
+
+
+        window.removeColumn = (columnId, targetColumn) => {
+            const indexToRemove = kanbanData.columns.findIndex(c => c.id === columnId);
+            if (indexToRemove !== -1 && !kanbanData.columns[indexToRemove].isFixed) {
+                const removedColumnId = kanbanData.columns[indexToRemove].id;
+                
+                kanbanData.columns.splice(indexToRemove, 1);
+
+                const firstColumnId = targetColumn ? targetColumn.id : null;
+                const firstColumnName = targetColumn ? targetColumn.title : 'Sem Coluna';
+
+                if (firstColumnId) {
+                    kanbanData.chats.filter(c => c.status === removedColumnId).forEach(chat => {
+                        updateChat(chat.id, { status: firstColumnId });
+                    });
+                    showMessage(`Coluna ${removedColumnId} removida. Chats movidos para ${firstColumnName}.`, 'info');
+                } else {
+                    showMessage(`Coluna ${removedColumnId} removida. Todos os chats nesta coluna não têm mais status de coluna.`, 'info');
+                }
+
+                saveKanbanColumns();
+                renderColumnListInModal();
+            }
+        };
+
+        window.editColumn = (columnId) => {
+            const column = kanbanData.columns.find(c => c.id === columnId);
+            if (!column || column.isFixed) return showMessage("Esta coluna é fixa e não pode ser editada.", 'error');
+
+            const form = document.getElementById('column-form');
+            form.elements['col-title'].value = column.title;
+            form.elements['col-color'].value = column.color;
+            
+            form.dataset.editingId = columnId;
+            document.getElementById('column-form-button').textContent = 'Salvar Edição da Coluna';
+            document.getElementById('col-id-display').textContent = `ID Atual: ${columnId}`; 
+            document.getElementById('col-id-group').classList.remove('hidden');
+        };
+
+        window.resetColumnForm = () => {
+            document.getElementById('column-form').reset();
+            document.getElementById('column-form').dataset.editingId = '';
+            document.getElementById('column-form-button').textContent = 'Adicionar Coluna';
+            document.getElementById('col-id-group').classList.add('hidden');
+        };
+
+        // --- LÓGICA DE GERENCIAMENTO DE MENSAGENS RÁPIDAS ---
+
+        window.openQuickReplyManagementModal = () => {
+            if (!isAuthReady || !userId) return showMessage("Aguardando autenticação...", 'info');
+            resetQuickReplyForm();
+            renderQuickReplyListInModal();
+            document.getElementById('quick-reply-management-modal').classList.remove('hidden');
+        };
+
+        window.closeQuickReplyManagementModal = () => {
+            document.getElementById('quick-reply-management-modal').classList.add('hidden');
+            resetQuickReplyForm();
+        };
+
+        function renderQuickReplyListInModal() {
+            const list = document.getElementById('quick-reply-list');
+            list.innerHTML = kanbanData.quickReplies.map(qr => `
+                <div class="flex justify-between items-center p-3 bg-gray-100 dark:bg-secondary-dark rounded-lg shadow-sm">
+                    <p class="text-sm dark:text-text-dark max-w-sm truncate">${qr.title}</p>
+                    <div class="space-x-2">
+                        <button type="button" onclick="editQuickReply('${qr.id}')" class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-400 p-1 rounded-full hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors" title="Editar">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                        </button>
+                        <button type="button" onclick="removeQuickReply('${qr.id}')" class="text-red-500 hover:text-red-700 dark:hover:text-red-400 p-1 rounded-full hover:bg-red-50 dark:hover:bg-gray-700 transition-colors" title="Remover">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        window.addQuickReplyOrSave = (event) => {
+            event.preventDefault();
+            const form = document.getElementById('quick-reply-form');
+            const editingId = form.dataset.editingId;
+            const text = form.elements['qr-text'].value.trim();
+            const title = form.elements['qr-title'].value.trim();
+
+            if (!text || !title) {
+                return showMessage("Preencha o Título e o Conteúdo da mensagem rápida.", 'error');
+            }
+
+            if (editingId) {
+                const index = kanbanData.quickReplies.findIndex(qr => qr.id === editingId);
+                if (index !== -1) {
+                    kanbanData.quickReplies[index].text = text;
+                    kanbanData.quickReplies[index].title = title;
+                    showMessage("Mensagem rápida editada!", 'success');
+                }
+            } else {
+                const newId = 'qr' + Date.now();
+                kanbanData.quickReplies.push({ id: newId, title, text });
+                showMessage("Mensagem rápida adicionada!", 'success');
+            }
+
+            saveQuickReplies();
+            resetQuickReplyForm();
+            renderQuickReplyListInModal();
+        };
+
+        window.editQuickReply = (id) => {
+            const qr = kanbanData.quickReplies.find(q => q.id === id);
+            if (!qr) return;
+
+            const form = document.getElementById('quick-reply-form');
+            form.elements['qr-text'].value = qr.text;
+            form.elements['qr-title'].value = qr.title;
+            form.dataset.editingId = id;
+            document.getElementById('quick-reply-form-button').textContent = 'Salvar Edição';
+        };
+
+        window.removeQuickReply = (id) => {
+            const indexToRemove = kanbanData.quickReplies.findIndex(qr => qr.id === id);
+            if (indexToRemove !== -1) {
+                const message = `Tem certeza que deseja remover a mensagem rápida "${kanbanData.quickReplies[indexToRemove].title}"?`;
+                confirmModal(message, () => {
+                    kanbanData.quickReplies.splice(indexToRemove, 1);
+                    saveQuickReplies();
+                    renderQuickReplyListInModal();
+                    showMessage("Mensagem rápida removida.", 'info');
+                });
+            }
+        };
+
+        window.resetQuickReplyForm = () => {
+            document.getElementById('quick-reply-form').reset();
+            document.getElementById('quick-reply-form').dataset.editingId = '';
+            document.getElementById('quick-reply-form-button').textContent = 'Adicionar Mensagem';
+        };
+
+        // --- LÓGICA DO MODAL DE DETALHES DO CHAT ---
+
+        const detailsModal = document.getElementById('details-modal');
+        const detailsPanel = document.getElementById('details-panel');
+        const chatPanel = document.getElementById('chat-panel');
+        const quickRepliesSidebar = document.getElementById('quick-replies-sidebar');
+        
+        let currentChatId = null;
+        let currentChat = null;
+        let isDetailsPanelHidden = false;
+        let activeTab = 'ficha'; // Controla a aba ativa (ficha, anotações, pins)
+        
+        // NOVO: Adiciona a função para marcar o formulário como "sujo" (modificado)
+        function markFormAsDirty() {
+             document.getElementById('save-details-button').disabled = false;
+             document.getElementById('save-details-button').classList.remove('opacity-50', 'cursor-not-allowed');
+        }
+
+        // NOVO: Inicializa os listeners do formulário para detectar alterações (Erro 2)
+        function initializeChatDetailsForm() {
+            // Desabilita o botão ao abrir
+            document.getElementById('save-details-button').disabled = true;
+            document.getElementById('save-details-button').classList.add('opacity-50', 'cursor-not-allowed');
+
+            const formElements = document.querySelectorAll('#client-details-form input, #client-details-form select, #client-details-form textarea');
+            formElements.forEach(element => {
+                // Adiciona listeners para input e mudança (selects, dates)
+                element.addEventListener('input', markFormAsDirty);
+                element.addEventListener('change', markFormAsDirty); 
+            });
+        }
+        
+        /** Renderiza o conteúdo da aba ativa do modal de detalhes */
+        function renderDetailsModalContent() {
+            // Oculta todos os conteúdos das abas
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+            
+            // Ativa o conteúdo da aba selecionada
+            document.getElementById(`tab-content-${activeTab}`).classList.remove('hidden');
+
+            // Atualiza o estilo dos botões das abas
+            document.querySelectorAll('.tab-button').forEach(btn => {
+                if (btn.dataset.tab === activeTab) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            });
+            
+            // Renderiza o conteúdo específico de cada aba se necessário
+            if (activeTab === 'notes') {
+                renderNotesList();
+            } else if (activeTab === 'pins') {
+                renderPinnedMessagesList(); // NOVO: Renderiza a lista de pins
+            } else {
+                // Popula os campos da Ficha (para garantir que estejam atualizados)
+                document.getElementById('modal-title').innerHTML = `<span class="truncate">${currentChat.contactName}</span>`;
+                document.getElementById('input-full-name').value = currentChat.clientData.fullName || currentChat.contactName;
+                document.getElementById('input-cpf-cnpj').value = currentChat.clientData.cpfCnpj || '';
+                document.getElementById('input-process-number').value = currentChat.clientData.processNumber || ''; // NOVO CAMPO
+                document.getElementById('input-dob').value = currentChat.clientData.dob || '';
+                document.getElementById('input-address').value = currentChat.clientData.address || '';
+                document.getElementById('input-description').value = currentChat.clientData.description || '';
+                document.getElementById('input-case-status').value = currentChat.clientData.caseStatus || 'Em Análise';
+                document.getElementById('input-contact-type').value = currentChat.contactType || 'Contato';
+                renderNotificationsList(currentChat.clientData.notifications);
+                initializeChatDetailsForm(); // Re-inicializa o listener e desabilita o botão Salvar
+            }
+        }
+        
+        /** NOVO: Renderiza a lista de Anotações do Cliente (Diário do Caso) */
+        function renderNotesList() {
+            const notesContainer = document.getElementById('notes-list');
+            notesContainer.innerHTML = '';
+
+            const notes = currentChat.clientData.notes || [];
+            
+            if (notes.length === 0) {
+                 notesContainer.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400 italic">Nenhuma anotação registrada para este caso.</p>';
+            }
+            
+            // Ordena pela data mais recente primeiro
+            const sortedNotes = [...notes].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            
+            sortedNotes.forEach((note, index) => {
+                const date = new Date(note.timestamp).toLocaleString('pt-BR');
+                const noteHtml = `
+                    <div class="p-3 bg-gray-100 dark:bg-secondary-dark rounded-lg shadow-sm border-l-4 border-purple-500">
+                        <div class="flex justify-between items-center mb-1">
+                            <p class="text-xs font-semibold text-gray-600 dark:text-gray-300">${date}</p>
+                             <button onclick="removeNote(${notes.length - 1 - index})" class="text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100 dark:hover:bg-gray-700" title="Remover Anotação">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                            </button>
+                        </div>
+                        <p class="text-sm text-gray-800 dark:text-text-dark whitespace-pre-wrap">${note.text}</p>
+                    </div>
+                `;
+                notesContainer.innerHTML += noteHtml;
+            });
+        }
+        
+        /** NOVO: Adiciona uma anotação ao Diário do Caso */
+        window.addNote = async () => {
+            if (!currentChatId) return;
+            const noteText = document.getElementById('input-new-note').value.trim();
+            
+            if (!noteText) {
+                return showMessage("A anotação não pode estar vazia.", 'error');
+            }
+
+            const newNote = {
+                text: noteText,
+                timestamp: new Date().toISOString(),
+                user: auth.currentUser?.email || 'Unknown User',
+            };
+
+            const updatedNotes = [...(currentChat.clientData.notes || []), newNote];
+            
+            try {
+                 await updateChat(currentChatId, { 'clientData.notes': updatedNotes });
+                 currentChat.clientData.notes = updatedNotes;
+                 renderNotesList();
+                 document.getElementById('input-new-note').value = '';
+                 showMessage("Anotação adicionada ao Diário do Caso.", 'success');
+            } catch (e) {
+                 showMessage(`Erro ao salvar anotação: ${e.message}`, 'error');
+            }
+        };
+
+        /** NOVO: Remove uma anotação do Diário do Caso */
+        window.removeNote = async (index) => {
+            if (!currentChatId) return;
+            
+            const notes = currentChat.clientData.notes || [];
+            if (index < 0 || index >= notes.length) return;
+            
+            confirmModal(`Tem certeza que deseja remover esta anotação?`, async () => {
+                const updatedNotes = notes.filter((_, i) => i !== index);
+                
+                try {
+                     await updateChat(currentChatId, { 'clientData.notes': updatedNotes });
+                     currentChat.clientData.notes = updatedNotes;
+                     renderNotesList();
+                     showMessage("Anotação removida.", 'info');
+                } catch (e) {
+                     showMessage(`Erro ao remover anotação: ${e.message}`, 'error');
+                }
+            });
+        };
+        
+        // NOVO: Funções de Pin/Favoritar Mensagem
+        
+        /** Adiciona ou remove uma mensagem da lista de pins */
+        window.togglePinMessage = async (message, isPinned) => {
+            if (!currentChatId) return;
+            
+            const pinnedMessages = currentChat.clientData.pinnedMessages || [];
+            
+            if (isPinned) {
+                // Remover pin: encontra a mensagem pelo conteúdo e timestamp
+                const updatedPins = pinnedMessages.filter(p => 
+                    !(p.message === message.message && p.timestamp === message.timestamp)
+                );
+                currentChat.clientData.pinnedMessages = updatedPins;
+                showMessage("Mensagem removida dos favoritos.", 'info');
+            } else {
+                // Adicionar pin: adiciona a mensagem completa (sem status)
+                const newPin = {
+                    message: message.message,
+                    role: message.role,
+                    timestamp: message.timestamp,
+                    id: Date.now() // ID local para rastreamento
+                };
+                const updatedPins = [...pinnedMessages, newPin];
+                currentChat.clientData.pinnedMessages = updatedPins;
+                showMessage("Mensagem adicionada aos favoritos!", 'success');
+            }
+
+            try {
+                 await updateChat(currentChatId, { 'clientData.pinnedMessages': currentChat.clientData.pinnedMessages });
+                 renderChatHistory(currentChat.chatHistory || []); // Re-renderiza o chat para atualizar o ícone
+                 if (activeTab === 'pins') {
+                    renderPinnedMessagesList(); // Se a aba de pins estiver aberta, atualiza
+                 }
+            } catch (e) {
+                 showMessage(`Erro ao atualizar favoritos: ${e.message}`, 'error');
+            }
+        };
+        
+        /** Renderiza a lista de mensagens favoritadas */
+        function renderPinnedMessagesList() {
+             const pinsContainer = document.getElementById('pinned-messages-list');
+             pinsContainer.innerHTML = '';
+             
+             const pinnedMessages = currentChat.clientData.pinnedMessages || [];
+             
+             if (pinnedMessages.length === 0) {
+                 pinsContainer.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400 italic">Nenhuma mensagem importante marcada.</p>';
+                 return;
+             }
+
+             pinnedMessages.forEach(pin => {
+                const date = new Date(pin.timestamp).toLocaleString('pt-BR');
+                const role = pin.role === 'client' ? currentChat.contactName : 'Você';
+                const card = document.createElement('div');
+                card.className = 'p-3 bg-white dark:bg-secondary-dark rounded-lg shadow-md border-l-4 border-yellow-500';
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <p class="text-xs font-semibold text-yellow-600 dark:text-yellow-400 flex items-center space-x-1">
+                            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M16 12a4 4 0 10-8 0 4 4 0 008 0z"></path></svg>
+                            <span>${role} em ${date}</span>
+                        </p>
+                        <button onclick="togglePinMessage({ message: '${pin.message.replace(/'/g, "\\'").replace(/"/g, '\\"')}', timestamp: '${pin.timestamp}' }, true)" class="text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100 dark:hover:bg-gray-700" title="Remover Pin">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                    <p class="text-sm text-gray-800 dark:text-text-dark mt-1 whitespace-pre-wrap">${pin.message}</p>
+                `;
+                pinsContainer.appendChild(card);
+            });
+        }
+
+        /** Abre o Modal de Prazos (Dashboard de Prazos) */
+        window.openDeadlinesModal = () => {
+             const modal = document.getElementById('deadlines-modal');
+             const listContainer = document.getElementById('deadlines-list');
+             listContainer.innerHTML = '';
+             
+             let urgentDeadlines = [];
+             
+             kanbanData.chats.forEach(chat => {
+                chat.clientData.notifications.forEach(notif => {
+                    const notifTime = new Date(notif.dateTime).getTime();
+                    const now = new Date().getTime();
+                    const diffTime = notifTime - now;
+                    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+                    if (diffTime > 0 && diffDays <= 30) { // Filtra prazos para os próximos 30 dias
+                        urgentDeadlines.push({
+                            chatId: chat.id,
+                            chatName: chat.contactName,
+                            type: notif.type,
+                            dateTime: notif.dateTime,
+                            location: notif.location,
+                            diffDays: diffDays
+                        });
+                    }
+                });
+             });
+
+             // Ordena pelo prazo mais próximo
+             urgentDeadlines.sort((a, b) => a.diffDays - b.diffDays);
+             
+             if (urgentDeadlines.length === 0) {
+                 listContainer.innerHTML = '<p class="text-md text-gray-600 dark:text-gray-400 italic mt-4">Nenhum prazo ou audiência urgente (próximos 30 dias) encontrado em todos os casos.</p>';
+             } else {
+                 urgentDeadlines.forEach(deadline => {
+                    const daysLeft = deadline.diffDays === 0 ? 'Hoje' : `Faltam ${deadline.diffDays} dias`;
+                    const color = deadline.diffDays <= 7 ? 'bg-red-600' : 'bg-orange-500'; // Corrigido para cor mais profissional
+                    listContainer.innerHTML += `
+                        <div onclick="openChatDetailsModal('${deadline.chatId}'); document.getElementById('deadlines-modal').classList.add('hidden');" class="flex items-center justify-between p-4 bg-white dark:bg-primary-dark shadow-md rounded-lg border-l-4 border-purple-500 cursor-pointer hover:shadow-lg transition-shadow">
+                            <div>
+                                <p class="font-semibold dark:text-text-dark">${deadline.type} - ${deadline.chatName}</p>
+                                <p class="text-sm text-gray-600 dark:text-gray-400">${new Date(deadline.dateTime).toLocaleDateString('pt-BR')} ${new Date(deadline.dateTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} em ${deadline.location}</p>
+                            </div>
+                            <span class="px-3 py-1 text-xs font-bold text-white rounded-full ${color}">
+                                ${daysLeft}
+                            </span>
+                        </div>
+                    `;
+                 });
+             }
+
+             modal.classList.remove('hidden');
+        }
+
+
+        window.changeTab = (tabId) => {
+            activeTab = tabId;
+            renderDetailsModalContent();
+        }
+
+        /** Abre o modal e popula os campos com os dados do chat/cliente */
+        window.openChatDetailsModal = (chatId) => {
+            currentChatId = chatId;
+            currentChat = kanbanData.chats.find(c => c.id === chatId);
+            if (!currentChat) return showMessage('Chat não encontrado!', 'error');
+            
+            activeTab = 'ficha'; // Define a aba inicial
+            
+            initializeChatDetailsForm();
+
+            isDetailsPanelHidden = false; 
+            
+            // 1. Configuração inicial 
+            detailsPanel.classList.remove('hidden', 'w-0'); 
+            detailsPanel.classList.add('lg:w-2/5');
+            chatPanel.classList.remove('lg:w-full');
+            chatPanel.classList.add('lg:w-3/5');
+            quickRepliesSidebar.classList.remove('hidden'); 
+            
+            // 2. Lógica do botão de alternar ficha (CORREÇÃO ERRO LÓGICO)
+            document.getElementById('toggle-details-button').classList.remove('hidden', 'lg:hidden'); // Garante que o botão Ocultar Ficha esteja visível
+            document.getElementById('toggle-details-button-chat').classList.add('hidden', 'lg:hidden'); // Garante que o botão Mostrar Ficha esteja oculto
+            
+            // 3. Renderiza o conteúdo inicial (Ficha)
+            renderDetailsModalContent(); 
+            
+            // Renderiza o chat e QR
+            renderChatHistory(currentChat.chatHistory || []);
+            renderChatQuickReplies();
+            
+            detailsModal.classList.remove('hidden');
+
+            if (currentChat.isNew) {
+                currentChat.isNew = false;
+                updateChat(currentChatId, { isNew: false });
+            }
+
+            document.getElementById('chat-input').focus();
+        };
+
+        /** Alterna a visibilidade do painel de detalhes do cliente */
+        window.toggleDetailsPanel = () => {
+            
+            const toggleButton = document.getElementById('toggle-details-button');
+            const toggleButtonChat = document.getElementById('toggle-details-button-chat');
+            
+            if (!isDetailsPanelHidden) {
+                // MODO: OCULTAR FICHA
+                
+                detailsPanel.classList.remove('lg:w-2/5');
+                detailsPanel.classList.add('hidden', 'w-0'); 
+                
+                chatPanel.classList.remove('lg:w-3/5');
+                chatPanel.classList.add('lg:w-full'); 
+                
+                // Esconde Ocultar Ficha, Mostra Mostrar Ficha
+                toggleButton.classList.add('hidden', 'lg:hidden');
+                toggleButtonChat.classList.remove('hidden', 'lg:hidden'); // Torna visível em telas grandes
+                
+                document.getElementById('chat-header-title').textContent = currentChat.contactName;
+
+            } else {
+                // MODO: MOSTRAR FICHA
+                
+                detailsPanel.classList.remove('hidden', 'w-0');
+                detailsPanel.classList.add('lg:w-2/5'); 
+                
+                chatPanel.classList.remove('lg:w-full');
+                chatPanel.classList.add('lg:w-3/5');
+                
+                // Mostra Ocultar Ficha, Esconde Mostrar Ficha
+                toggleButton.classList.remove('hidden', 'lg:hidden'); // Torna visível em telas grandes
+                toggleButtonChat.classList.add('hidden', 'lg:hidden');
+                
+                document.getElementById('chat-header-title').textContent = 'Conversa WhatsApp';
+            }
+            isDetailsPanelHidden = !isDetailsPanelHidden;
+        };
+
+        /** Renderiza o histórico de mensagens simulado (Indicação Visual de Status) */
+        function renderChatHistory(history) {
+            const container = document.getElementById('chat-history');
+            container.innerHTML = '';
+            
+            const pinnedMessages = currentChat.clientData.pinnedMessages || [];
+
+            // Função para renderizar o ícone de status
+            const statusIcon = (msg) => {
+                if (msg.role !== 'lawyer') return '';
+                if (msg.status === 'sending') return `<svg class="w-3 h-3 ml-1 text-gray-500 dark:text-gray-400 inline animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+                if (msg.status === 'failed') return `<svg class="w-3 h-3 ml-1 text-red-700 dark:text-red-400 inline" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"></path></svg>`;
+                if (msg.status === 'sent') return `<svg class="w-3 h-3 ml-1 text-white inline" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>`;
+                return '';
+            };
+            
+            // Função para verificar e renderizar o botão de Pin
+            const renderPinButton = (msg) => {
+                // Checa se a mensagem já está pinada (usa message e timestamp como chaves)
+                // É crucial escapar aspas duplas e simples no conteúdo da mensagem para o handler JS
+                const cleanedMessage = msg.message.replace(/'/g, "\\'").replace(/"/g, '\\"');
+                
+                const isPinned = pinnedMessages.some(p => p.message === msg.message && p.timestamp === msg.timestamp);
+                
+                const color = isPinned ? 'text-yellow-500' : 'text-gray-400 dark:text-gray-500 hover:text-yellow-400';
+                const title = isPinned ? 'Remover dos Favoritos' : 'Marcar como Importante';
+                const action = `togglePinMessage({ message: '${cleanedMessage}', timestamp: '${msg.timestamp}', role: '${msg.role}' }, ${isPinned})`;
+
+                return `
+                    <button onclick="${action}" class="absolute -top-1 right-2 ${color} transition-colors duration-200 opacity-0 group-hover:opacity-100" title="${title}" style="right: ${msg.role === 'lawyer' ? 'auto' : '100'}; left: ${msg.role === 'lawyer' ? '100' : 'auto'}; margin-left: ${msg.role === 'lawyer' ? '8px' : '0'}; margin-right: ${msg.role === 'client' ? '8px' : '0'};">
+                        <svg class="w-4 h-4" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"></path></svg>
+                    </button>
+                `;
+            };
+
+
+            history.forEach(msg => {
+                const isClient = msg.role === 'client';
+                const alignment = isClient ? 'justify-start' : 'justify-end';
+                
+                const bgColor = isClient 
+                    ? 'bg-gray-300 dark:bg-chat-client-dark' 
+                    : 'bg-green-500 dark:bg-chat-lawyer-dark text-white';
+                
+                const nameColor = isClient 
+                    ? 'text-gray-700 dark:text-gray-300' 
+                    : 'text-white';
+                
+                const timestampColor = isClient 
+                    ? 'text-gray-500 dark:text-gray-400' 
+                    : 'text-white text-opacity-80';
+
+                const name = isClient ? currentChat.contactName : 'Você (Advogado)';
+
+                container.innerHTML += `
+                    <div class="flex ${alignment} mb-4 relative group">
+                        <div class="max-w-xs md:max-w-md lg:max-w-lg p-3 rounded-xl ${bgColor} shadow-md relative">
+                            <p class="text-xs font-semibold ${nameColor} mb-1">${name}</p>
+                            <p class="text-sm ${isClient ? 'dark:text-text-dark' : 'text-white'}">
+                                ${msg.message} ${statusIcon(msg)}
+                            </p>
+                            <span class="block text-xs mt-1 ${timestampColor}">${new Date(msg.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                            
+                            <!-- Botão Pin/Favoritar (Marcação de Mensagens Importantes) -->
+                            ${renderPinButton(msg)}
+
+                        </div>
+                    </div>
+                `;
+            });
+            container.scrollTop = container.scrollHeight;
+        }
+
+        /** Envia uma mensagem chamando a API do WhatsApp (via servidor backend). */
+        window.sendChatMessage = async (event) => {
+            event.preventDefault();
+            const input = document.getElementById('chat-input');
+            const message = input.value.trim();
+            
+            if (!message || !currentChat || !currentChat.contactId) {
+                 showMessage("Preencha a mensagem e verifique se o chat está ativo.", 'error');
+                 return;
+            }
+            
+            // 1. Atualização otimista local
+            const newMessage = { role: 'lawyer', message, timestamp: new Date().toISOString(), status: 'sending' };
+            const updatedHistory = [...(currentChat.chatHistory || []), newMessage];
+            currentChat.chatHistory = updatedHistory; 
+            
+            // Renderiza imediatamente com status 'sending'
+            renderChatHistory(updatedHistory); 
+            
+            try {
+                // 2. Chama o backend para enviar
+                await callWhatsAppAPI('send-message', {
+                    contactId: currentChat.contactId, 
+                    text: message,
+                });
+                
+                // CORREÇÃO: Limpa o input SOMENTE após o envio ser bem-sucedido.
+                input.value = '';
+                
+            } catch (e) {
+                console.error("Erro ao enviar mensagem:", e);
+                showMessage(`Falha ao enviar: ${e.message}`, 'error');
+                
+                // 4. Falha: Reverte o estado visual local
+                const failedHistory = updatedHistory.map(msg => 
+                    msg.status === 'sending' ? { ...msg, status: 'failed', message: `[FALHA] ${msg.message}` } : msg
+                );
+                currentChat.chatHistory = failedHistory;
+                // Re-renderiza APENAS em caso de FALHA, para mostrar a tag [FALHA]
+                renderChatHistory(failedHistory); 
+            }
+        };
+        
+        /** Insere uma mensagem rápida no campo de chat */
+        window.insertQuickReply = (text) => {
+            const input = document.getElementById('chat-input');
+            input.value = text;
+            input.focus();
+            showMessage("Mensagem rápida inserida no chat!", 'info');
+        };
+
+
+        /** Fecha o modal de detalhes */
+        window.closeChatDetailsModal = () => {
+            detailsModal.classList.add('hidden');
+            currentChatId = null;
+            currentChat = null;
+        };
+
+        /** Renderiza a lista de notificações/audiências dentro do modal */
+        function renderNotificationsList(notifications) {
+             const listContainer = document.getElementById('notifications-list');
+            listContainer.innerHTML = '';
+            
+            if (notifications.length === 0) {
+                listContainer.innerHTML = '<p class="text-sm text-gray-500 dark:text-gray-400 italic">Nenhuma audiência ou prazo cadastrado.</p>';
+                return;
+            }
+
+            notifications.forEach((notif, index) => {
+                const item = document.createElement('div');
+                item.className = 'flex justify-between items-center p-3 bg-purple-100 dark:bg-secondary-dark rounded-lg shadow-sm';
+                item.innerHTML = `
+                    <div>
+                        <p class="font-semibold dark:text-text-dark">${notif.type} em ${new Date(notif.dateTime).toLocaleDateString('pt-BR')} às ${new Date(notif.dateTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+                        <p class="text-xs text-gray-600 dark:text-gray-400">${notif.location} (Notificar: ${notif.notifyBefore})</p>
+                    </div>
+                    <button onclick="removeNotification(${index})" class="text-red-500 hover:text-red-700 p-1 rounded-full hover:bg-red-100 dark:hover:bg-gray-700">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>
+                `;
+                listContainer.appendChild(item);
+            });
+        };
+
+        /** Adiciona uma nova notificação/audiência ao chat atual */
+        window.addNotification = () => {
+            if (!currentChatId) return;
+            const newNotif = {
+                type: document.getElementById('input-notif-type').value,
+                dateTime: document.getElementById('input-notif-date-time').value,
+                location: document.getElementById('input-notif-location').value,
+                notifyBefore: document.getElementById('input-notify-before').value,
+            };
+
+            if (!newNotif.type || !newNotif.dateTime) {
+                return showMessage("Preencha o Tipo e Data/Hora da Notificação.", 'error');
+            }
+
+            const updatedNotifications = [...(currentChat.clientData.notifications || []), newNotif];
+
+            currentChat.clientData.notifications = updatedNotifications;
+            updateChat(currentChatId, { 'clientData.notifications': updatedNotifications });
+
+            renderNotificationsList(updatedNotifications);
+            document.getElementById('notif-form').reset();
+            showMessage("Audiência/Prazo adicionado com sucesso!", 'success');
+        };
+
+        /** Remove uma notificação pelo índice */
+        window.removeNotification = (index) => {
+            if (!currentChatId) return;
+
+            const updatedNotifications = currentChat.clientData.notifications.filter((_, i) => i !== index);
+
+            currentChat.clientData.notifications = updatedNotifications;
+            updateChat(currentChatId, { 'clientData.notifications': updatedNotifications });
+            
+            renderNotificationsList(updatedNotifications);
+            showMessage("Notificação removida.", 'info');
+        };
+
+        /** Salva os detalhes do cliente do modal */
+        window.saveChatDetails = async () => {
+            if (!currentChatId) return;
+            
+            const newContactType = document.getElementById('input-contact-type').value;
+
+            const updates = {
+                'contactName': document.getElementById('input-full-name').value, 
+                'contactType': newContactType, 
+                'clientData.fullName': document.getElementById('input-full-name').value,
+                'clientData.cpfCnpj': document.getElementById('input-cpf-cnpj').value,
+                'clientData.processNumber': document.getElementById('input-process-number').value, // NOVO CAMPO
+                'clientData.dob': document.getElementById('input-dob').value,
+                'clientData.address': document.getElementById('input-address').value,
+                'clientData.description': document.getElementById('input-description').value,
+                'clientData.caseStatus': document.getElementById('input-case-status').value,
+            };
+
+            try {
+                // Precisa salvar no subcampo clientData.notes
+                await updateChat(currentChatId, { 
+                    ...updates,
+                    'clientData.notes': currentChat.clientData.notes, // Garante que as anotações não sejam sobrescritas
+                    'clientData.pinnedMessages': currentChat.clientData.pinnedMessages // Garante que os pins não sejam sobrescritos
+                });
+
+                currentChat.contactType = newContactType;
+                currentChat.isGroup = newContactType === 'Grupo';
+                showMessage("Detalhes do cliente e caso salvos!", 'success');
+                
+                // Desabilita o botão após salvar 
+                document.getElementById('save-details-button').disabled = true;
+                document.getElementById('save-details-button').classList.add('opacity-50', 'cursor-not-allowed');
+
+            } catch (e) {
+                console.error("Erro ao salvar detalhes: ", e);
+                showMessage(`Erro ao salvar detalhes: ${e.message}`, 'error');
+            }
+        };
+        
+        /** Renderiza as mensagens rápidas no painel lateral dedicado */
+        window.renderChatQuickReplies = () => {
+             const container = document.getElementById('quick-replies-content');
+            
+            const colsClass = 'grid-cols-1'; 
+            
+            container.innerHTML = kanbanData.quickReplies.map(qr => {
+                const cleanText = JSON.stringify(qr.text).slice(1, -1).replace(/"/g, '&quot;'); 
+                
+                const displayTitle = qr.title || (qr.text.substring(0, 30).trim() + '...'); 
+
+                return `
+                    <div class="p-2 border border-purple-300 dark:border-purple-700 bg-purple-100 dark:bg-secondary-dark rounded-lg text-xs cursor-pointer hover:bg-purple-200 dark:hover:bg-gray-600 transition-colors" 
+                         onclick="insertQuickReply('${cleanText}')" title="${qr.text}">
+                        <p class="font-medium dark:text-text-dark truncate">${displayTitle}</p>
+                        <p class="text-xs text-gray-600 dark:text-gray-400 truncate mt-0.5">${qr.text}</p>
+                    </div>
+                `;
+            }).join('');
+        };
+
+        // --- INICIALIZAÇÃO DA APLICAÇÃO ---
+        window.onload = () => {
+            initFirebase();
+            
+            // CORRIGIDO: Inverte a lógica para garantir que o filtro inicie ATIVO.
+            filterState.hideGroups = false; // Inicia em false
+            window.toggleHideGroups(); // Chama para ativar (passa para true) e renderizar
+            
+            setUnseenFilter('Todas'); 
+        };
+
+    </script>
+    
+    <!-- Container para mensagens e alerts (substitui alert()) -->
+    <div id="message-container" class="fixed top-4 right-4 z-50 max-w-sm"></div>
+    
+    <!-- MODAL DE CONFIRMAÇÃO PERSONALIZADO (Substitui window.confirm) -->
+    <div id="confirm-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[50] hidden p-4">
+        <div class="bg-white dark:bg-primary-dark rounded-xl shadow-2xl w-full max-w-sm transition-all duration-300 transform scale-100 p-6">
+            <div class="flex justify-between items-start border-b pb-3 mb-4 dark:border-gray-700">
+                <h3 class="text-xl font-bold text-red-600 dark:text-red-400">Confirmação Necessária</h3>
+                <button onclick="document.getElementById('confirm-modal').classList.add('hidden')" class="text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors" title="Fechar">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <p id="confirm-modal-message" class="text-gray-700 dark:text-text-dark mb-6">Esta é a mensagem de confirmação.</p>
+            
+            <div class="flex justify-end space-x-3">
+                <button type="button" id="confirm-modal-cancel" class="px-4 py-2 bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-text-dark rounded-lg hover:bg-gray-400 transition-colors font-medium">
+                    Cancelar
+                </button>
+                <button type="button" id="confirm-modal-confirm" class="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium">
+                    Confirmar
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- TELA DE AUTENTICAÇÃO (LOGIN/REGISTRO) -->
+    <section id="auth-screen" class="fixed inset-0 flex items-center justify-center p-4 z-50 bg-purple-light dark:bg-primary-dark transition-colors duration-300">
+        <div class="w-full max-w-md bg-white dark:bg-secondary-dark p-8 rounded-xl shadow-2xl transition-colors duration-300">
+            <h1 class="text-4xl font-extrabold text-center gradient-text text-transparent bg-clip-text bg-gradient-to-r from-purple-600 to-indigo-600 dark:from-purple-400 dark:to-indigo-400 mb-2">
+                KanZap
+            </h1>
+            <h2 id="auth-form-title" class="text-xl font-semibold text-center text-gray-700 dark:text-text-dark mb-6">Acessar o KanZap</h2>
+
+            <form id="auth-form" data-mode="login" onsubmit="handleAuthSubmit(event)" class="space-y-4">
+                
+                <div>
+                    <label for="auth-email" class="block text-sm font-medium text-gray-700 dark:text-text-dark">E-mail</label>
+                    <input type="email" id="auth-email" name="auth-email" required class="mt-1 w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500" placeholder="seu@email.com">
+                </div>
+                
+                <div>
+                    <label for="auth-password" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Senha</label>
+                    <input type="password" id="auth-password" name="auth-password" required class="mt-1 w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500" placeholder="mínimo 6 caracteres">
+                </div>
+
+                <button type="submit" id="auth-button" class="w-full py-3 rounded-lg text-white font-semibold gradient-bg shadow-lg hover:opacity-90 transition-opacity">
+                    Entrar
+                </button>
+            </form>
+            
+            <div class="mt-6 text-center">
+                <a href="#" id="toggle-auth-link" onclick="toggleAuthMode()" class="text-sm text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 transition-colors">
+                    Não tem conta? Registrar
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- CONTAINER PRINCIPAL DO APP -->
+    <div id="main-app-container" class="hidden">
+        
+        <!-- 1. HEADER / BARRA DE NAVEGAÇÃO -->
+        <header class="p-4 bg-white dark:bg-secondary-dark shadow-lg sticky top-0 z-10 transition-colors duration-300">
+            <div class="max-w-7xl mx-auto flex justify-between items-center">
+                <!-- Título -->
+                <h1 class="text-3xl font-extrabold gradient-text text-transparent bg-clip-text bg-gradient-to-r from-purple-600 to-indigo-600 dark:from-purple-400 dark:to-indigo-400">
+                    KanZap CRM
+                </h1>
+                
+                <!-- Ações e Botões -->
+                <div class="flex items-center space-x-3">
+                    
+                    <!-- NOVO: Indicador de Status do WhatsApp (PROEMINENTE) -->
+                    <div id="whatsapp-status-indicator" class="relative">
+                        <!-- O indicador será atualizado pelo JS -->
+                    </div>
+
+                    <!-- Painel de Prazos Urgentes (Dashboard de Prazos) - Cor de Destaque -->
+                    <!-- Mantém a cor vermelha para ALERTAR sobre a função CRÍTICA -->
+                    <button onclick="openDeadlinesModal()" class="px-5 py-2.5 rounded-full text-white bg-red-600 hover:bg-red-700 shadow-xl transition-all transform hover:scale-105 font-medium flex items-center space-x-2 text-sm md:text-base" title="Ver Prazos e Audiências Urgentes">
+                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <span class="hidden md:inline">Prazos Urgentes</span>
+                    </button>
+                    
+                    <!-- Botão Simular QR Code - Cor Neutra -->
+                    <button onclick="openQRCodeModal()" class="px-5 py-2.5 rounded-full text-white bg-gray-500 hover:bg-gray-600 shadow-lg transition-all transform hover:scale-105 font-medium flex items-center space-x-2 text-sm md:text-base" title="Conectar WhatsApp (QR Code Status)">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
+                        <span class="hidden md:inline">Conectar WhatsApp</span>
+                    </button>
+
+                    <!-- Botão de Gerenciamento de Respostas Rápidas - Cor Primária -->
+                    <!-- Cor Primary Purple (Índigo) -->
+                    <button onclick="openQuickReplyManagementModal()" class="px-5 py-2.5 rounded-full text-white bg-purple-600 hover:bg-purple-700 shadow-xl transition-all transform hover:scale-105 font-medium flex items-center space-x-2 text-sm md:text-base" title="Gerenciar Mensagens Rápidas">
+                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path></svg>
+                        <span class="hidden md:inline">Respostas Rápidas</span>
+                    </button>
+                    
+                    <!-- Botão Editar Colunas - Cor Neutra -->
+                    <button onclick="openColumnModal()" class="px-5 py-2.5 rounded-full text-white bg-gray-400 hover:bg-gray-500 shadow-xl transition-all transform hover:scale-105 font-medium flex items-center space-x-2 text-sm md:text-base">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8h12a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zM18 6a2 2 0 100-4m0 4a2 2 0 110-4m-6 4h.01M12 16h.01"></path></svg>
+                        <span class="hidden md:inline">Editar Colunas</span>
+                    </button>
+
+                    <!-- Botão Logout (NOVO) -->
+                    <button onclick="signOutUser()" class="p-3 rounded-full text-red-600 dark:text-red-400 bg-red-100 dark:bg-secondary-dark/50 hover:bg-red-200 dark:hover:bg-primary-dark transition-colors duration-300 shadow-inner" title="Sair (Logout)">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
+                    </button>
+
+                    <!-- Toggle Dark/Light Mode -->
+                    <button onclick="toggleTheme()" class="p-3 rounded-full text-purple-600 dark:text-yellow-400 bg-purple-100 dark:bg-secondary-dark/50 hover:bg-purple-200 dark:hover:bg-primary-dark transition-colors duration-300 shadow-inner" title="Alternar Tema">
+                        <svg class="w-5 h-5 hidden dark:block" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+                        <svg class="w-5 h-5 dark:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 2. FILTROS / BARRA DE PESQUISA (IMPLEMENTAÇÃO UX) -->
+        <div class="max-w-7xl mx-auto p-4 flex flex-wrap items-center space-x-4 bg-white dark:bg-secondary-dark rounded-xl shadow-lg mt-4 transition-colors duration-300">
+            
+            <!-- Pesquisar (UX 1) -->
+            <div class="flex-1 min-w-full md:min-w-0 md:flex-auto relative mb-2 md:mb-0">
+                <input type="text" placeholder="Pesquisar título ou origem" oninput="updateSearchQuery(event)" class="w-full pl-10 pr-4 py-2 rounded-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                <svg class="w-5 h-5 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            </div>
+            
+            <!-- Filtro de Não Lidas (NOVO) -->
+            <span class="text-sm font-medium text-gray-700 dark:text-text-dark hidden lg:inline">Status:</span>
+            <button class="unseen-btn px-3 py-1 text-sm rounded-full bg-purple-600 text-white font-semibold shadow-md transition-colors" data-filter="Todas" onclick="setUnseenFilter('Todas')">Todos</button>
+            <button class="unseen-btn px-3 py-1 text-sm rounded-full bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors" data-filter="Não Lidas" onclick="setUnseenFilter('Não Lidas')">
+                 <svg class="w-4 h-4 inline mr-1 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.472 5.96 6 8.243 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5"></path></svg>
+                Não Lidas
+            </button>
+            
+            <!-- Botão Ocultar Grupos/Canais (Corrigido e ATIVO POR PADRÃO) -->
+            <!-- Note que o estilo inicial será corrigido pelo JS no onload -->
+            <button id="toggle-hide-groups" class="px-3 py-1 text-sm rounded-full bg-gray-100 text-gray-600 hover:bg-gray-200 font-semibold shadow-md transition-colors flex items-center space-x-1" onclick="toggleHideGroups()">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-5m0 5l-5-5m5 5L12 9l-3 3-4-4M3 10h5V5m0 5L12 9l-3 3-4-4"></path></svg>
+                <span class="hidden md:inline">Ocultar Grupos</span>
+            </button>
+
+            <!-- Filtro de Data (UX 2) -->
+            <span class="text-sm font-medium text-gray-700 dark:text-text-dark hidden lg:inline">Atividade Recente:</span>
+            <select onchange="setDateFilter(event)" class="p-2 rounded-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-primary-dark dark:text-text-dark text-sm mt-2 md:mt-0">
+                <option value="Todas">Todas as Datas</option>
+                <option value="Hoje">Hoje</option>
+                <option value="7dias">Últimos 7 dias</option>
+                <option value="30dias">Últimos 30 dias</option>
+            </select>
+        </div>
+
+        <!-- 3. KANBAN BOARD (Principal - MANTIDO) -->
+        <main class="max-w-7xl mx-auto p-4 mt-4">
+            <!-- NOVO: Adiciona scroll horizontal para o Kanban -->
+            <div id="kanban-board" class="flex space-x-4 overflow-x-auto pb-4"> 
+                <!-- As colunas e balões serão renderizados aqui pelo JS/Firestore -->
+            </div>
+        </main>
+    </div>
+    
+    <!-- 4. MODAL DE GERENCIAMENTO DE COLUNAS -->
+    <div id="column-management-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[40] hidden p-4" onclick="if(event.target.id === 'column-management-modal') closeColumnModal()">
+        <div class="bg-white dark:bg-secondary-dark rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto transition-all duration-300 transform scale-100 p-6">
+            <div class="flex justify-between items-start border-b pb-3 mb-4 dark:border-gray-700">
+                <h2 class="text-2xl font-bold text-indigo-700 dark:text-indigo-400">Gerenciar Colunas do Kanban</h2>
+                <button onclick="closeColumnModal()" class="text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <!-- Formulário para Adicionar/Editar Coluna -->
+            <form id="column-form" data-editing-id="" onsubmit="addColumnOrSave(event)" class="mb-6 space-y-3 p-4 border border-indigo-300 dark:border-indigo-700 rounded-lg bg-indigo-50 dark:bg-primary-dark/50">
+                <!-- CORREÇÃO DE ALINHAMENTO: Usa classes de espaçamento em vez de grid complexo para itens simples -->
+                <div class="space-y-3">
+                    <div>
+                        <label for="col-title" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Título da Coluna</label>
+                        <input type="text" id="col-title" name="col-title" required class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500" oninput="document.getElementById('col-id-display').textContent = 'ID Gerado: ' + this.value.toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 10);">
+                    </div>
+                    <div>
+                        <label for="col-color" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Cor (Tailwind Class)</label>
+                        <select id="col-color" name="col-color" required class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            <option value="bg-purple-500">Roxo</option>
+                            <option value="bg-red-500">Vermelho</option>
+                            <option value="bg-yellow-500">Amarelo</option>
+                            <option value="bg-blue-500">Azul</option>
+                            <option value="bg-green-500">Verde</option>
+                            <option value="bg-gray-500">Cinza</option>
+                        </select>
+                    </div>
+                </div>
+                <!-- Exibição do ID Gerado (Opcional) -->
+                <div id="col-id-group" class="hidden">
+                    <p id="col-id-display" class="text-xs text-gray-500 dark:text-gray-400 italic mt-1"></p>
+                </div>
+
+                <div class="flex justify-end space-x-3 pt-2">
+                    <button type="button" onclick="resetColumnForm()" class="px-4 py-2 bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-text-dark rounded-lg hover:bg-gray-400 transition-colors font-medium">
+                        Limpar Formulário
+                    </button>
+                    <button type="submit" id="column-form-button" class="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 transition-colors font-medium">
+                        Adicionar Coluna
+                    </button>
+                </div>
+            </form>
+
+            <!-- Lista de Colunas Existentes (Área de Reordenação) -->
+            <div id="column-list" class="space-y-3 max-h-64 overflow-y-auto">
+                <!-- Coluna fixa e lista de colunas reordenáveis serão populadas aqui -->
+            </div>
+            
+            <div class="mt-4 pt-4 border-t dark:border-gray-700">
+                <p class="text-sm text-gray-500 dark:text-gray-400 italic">Nota: A Caixa de Entrada é uma coluna fixa de destino e não pode ser editada ou removida.</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 5. MODAL DE GERENCIAMENTO DE MENSAGENS RÁPIDAS -->
+    <div id="quick-reply-management-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[40] hidden p-4" onclick="if(event.target.id === 'quick-reply-management-modal') closeQuickReplyManagementModal()">
+        <div class="bg-white dark:bg-secondary-dark rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto transition-all duration-300 transform scale-100 p-6">
+            <div class="flex justify-between items-start border-b pb-3 mb-4 dark:border-gray-700">
+                <h2 class="text-2xl font-bold text-green-700 dark:text-green-400">Gerenciar Mensagens Rápidas</h2>
+                <button onclick="closeQuickReplyManagementModal()" class="text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <!-- Formulário para Adicionar/Editar Mensagem -->
+            <form id="quick-reply-form" data-editing-id="" onsubmit="addQuickReplyOrSave(event)" class="mb-6 space-y-3 p-4 border border-green-300 dark:border-green-700 rounded-lg bg-green-50 dark:bg-primary-dark/50">
+                <!-- CORREÇÃO DE ALINHAMENTO: Usa classes de espaçamento em vez de grid complexo para itens simples -->
+                <div class="space-y-3">
+                    <div>
+                        <label for="qr-title" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Título da Mensagem (Ex: Saudação)</label>
+                        <input type="text" id="qr-title" name="qr-title" required class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                    </div>
+                    <div>
+                        <label for="qr-text" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Conteúdo da Mensagem</label>
+                        <textarea id="qr-text" name="qr-text" rows="3" required class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500"></textarea>
+                    </div>
+                </div>
+                
+                <div class="flex justify-end space-x-3 pt-2">
+                    <button type="button" onclick="resetQuickReplyForm()" class="px-4 py-2 bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-text-dark rounded-lg hover:bg-gray-400 transition-colors font-medium">
+                        Limpar Formulário
+                    </button>
+                    <button type="submit" id="quick-reply-form-button" class="px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium">
+                        Adicionar Mensagem
+                    </button>
+                </div>
+            </form>
+
+            <!-- Lista de Mensagens Rápidas Existentes -->
+            <h3 class="text-xl font-semibold mb-3 border-b pb-2 text-green-600 dark:text-green-300 dark:border-gray-700">Mensagens Atuais</h3>
+            <div id="quick-reply-list" class="space-y-3 max-h-64 overflow-y-auto">
+                <!-- Lista de mensagens será populada aqui -->
+            </div>
+        </div>
+    </div>
+
+
+    <!-- 6. MODAL DE DETALHES DO CHAT / FICHA DO CLIENTE E CONVERSA -->
+    <div id="details-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[30] hidden p-4">
+        <!-- NOVO: O modal inteiro agora é maior (max-w-7xl) -->
+        <div class="bg-white dark:bg-secondary-dark rounded-xl shadow-2xl w-full max-w-7xl max-h-[90vh] overflow-hidden transition-all duration-300 transform scale-100 flex flex-col lg:flex-row p-0">
+            
+            <!-- Painel Esquerdo: Ficha do Cliente, Templates e Timeline -->
+            <div id="details-panel" class="details-panel w-full lg:w-2/5 p-6 overflow-y-auto lg:border-r dark:lg:border-gray-700 relative">
+                
+                <!-- Botão Ocultar Ficha (Correção Erro 1 e 4: Posição e Tamanho Padronizado) -->
+                <button id="toggle-details-button" onclick="toggleDetailsPanel()" 
+                    class="absolute top-4 right-4 z-10 text-sm font-semibold px-4 py-2 rounded-full 
+                           bg-indigo-100 text-indigo-700 dark:bg-indigo-700 dark:text-white 
+                           hover:bg-indigo-200 dark:hover:bg-indigo-600 transition-colors 
+                           flex items-center space-x-1 shadow-md hidden lg:flex">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+                    <span>Ocultar Ficha</span>
+                </button>
+                
+
+                <!-- CORREÇÃO ERRO 1: Adiciona classe para garantir que o título não fique sob o botão -->
+                <div class="flex justify-between items-start border-b pb-3 mb-4 dark:border-gray-700 ficha-title">
+                    <h2 id="modal-title" class="text-2xl font-bold text-purple-700 dark:text-purple-400 truncate pr-2">Detalhes do Contato</h2>
+                </div>
+                
+                <!-- ABAS (Tabs) -->
+                <div class="flex space-x-4 border-b dark:border-gray-700 mb-4">
+                    <button data-tab="ficha" onclick="changeTab('ficha')" class="tab-button pb-2 text-gray-500 dark:text-gray-400 hover:text-purple-500 transition-colors">Ficha Cliente</button>
+                    <button data-tab="notes" onclick="changeTab('notes')" class="tab-button pb-2 text-gray-500 dark:text-gray-400 hover:text-purple-500 transition-colors">Anotações do Caso</button>
+                    <button data-tab="pins" onclick="changeTab('pins')" class="tab-button pb-2 text-gray-500 dark:text-gray-400 hover:text-purple-500 transition-colors">Mensagens Importantes</button> <!-- NOVO BOTÃO -->
+                </div>
+
+                <!-- CONTEÚDO DAS ABAS -->
+                
+                <!-- Conteúdo da Aba: FICHA CLIENTE -->
+                <div id="tab-content-ficha" class="tab-content">
+                    <form onsubmit="event.preventDefault(); saveChatDetails();" id="client-details-form">
+                        
+                        <!-- NOVO: Alinhamento de 2 colunas para dados primários -->
+                        <div class="client-grid mb-6">
+                            <!-- Nome Completo -->
+                            <div class="client-field-group">
+                                <label for="input-full-name" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Nome Completo</label>
+                                <input type="text" id="input-full-name" required class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            </div>
+                            <!-- CPF/CNPJ -->
+                            <div class="client-field-group">
+                                <label for="input-cpf-cnpj" class="block text-sm font-medium text-gray-700 dark:text-text-dark">CPF / CNPJ</label>
+                                <input type="text" id="input-cpf-cnpj" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            </div>
+                            <!-- Data de Nascimento -->
+                            <div class="client-field-group">
+                                <label for="input-dob" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Data de Nascimento</label>
+                                <input type="date" id="input-dob" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            </div>
+                            <!-- Tipo de Contato -->
+                            <div class="client-field-group">
+                                <label for="input-contact-type" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Tipo de Contato</label>
+                                <select id="input-contact-type" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                                    <option value="Contato">Contato (Pessoa)</option>
+                                    <option value="Grupo">Grupo / Canal</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <!-- NOVO: Alinhamento de 3 colunas para dados secundários (Corrigido o desalinhamento) -->
+                        <div class="client-triple-group mb-6">
+                            <!-- Endereço -->
+                            <div>
+                                <label for="input-address" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Endereço</label>
+                                <input type="text" id="input-address" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            </div>
+                            <!-- Nº Processo/Pasta -->
+                            <div>
+                                <label for="input-process-number" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Nº Processo/Pasta</label>
+                                <input type="text" id="input-process-number" placeholder="Ex: 500123-45.2023.8.26.0001" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                            </div>
+                            <!-- Status do Processo -->
+                            <div>
+                                <label for="input-case-status" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Status do Processo</label>
+                                <select id="input-case-status" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                                    <option>Em Análise</option>
+                                    <option>Aguardando Documentos</option>
+                                    <option>Contrato Enviado</option>
+                                    <option>Judicializado</option>
+                                    <option>Encerrado</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Descrição do Caso -->
+                        <div class="mb-6">
+                            <label for="input-description" class="block text-sm font-medium text-gray-700 dark:text-text-dark">Descrição/Histórico do Caso</label>
+                            <textarea id="input-description" rows="3" class="mt-1 w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-primary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500"></textarea>
+                        </div>
+                        
+                        <!-- Notificações e Prazos (Audiências) -->
+                        <h3 class="text-xl font-semibold mb-3 border-b pb-2 text-purple-600 dark:text-purple-300 dark:border-gray-700">Notificações e Prazos (Audiência)</h3>
+                        
+                        <div id="notifications-list" class="space-y-3 mb-4 max-h-40 overflow-y-auto">
+                            <!-- Lista de notificações será populada aqui -->
+                        </div>
+
+                        <!-- CORREÇÃO DE ALINHAMENTO: Usa classes de espaçamento em vez de grid complexo para o formulário de notificação -->
+                        <div id="notif-form" class="space-y-3 p-4 border border-dashed border-purple-400 dark:border-purple-700 rounded-lg bg-purple-50 dark:bg-primary-dark/50">
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                <!-- Tipo de Evento -->
+                                <select id="input-notif-type" class="p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500 col-span-2 md:col-span-1">
+                                    <option value="">Tipo de Evento</option>
+                                    <option>Audiência de Conciliação</option>
+                                    <option>Audiência de Instrução</option>
+                                    <option>Reunião com Cliente</option>
+                                    <option>Prazo Final para Protocolo</option>
+                                </select>
+                                <!-- Data/Hora -->
+                                <input type="datetime-local" id="input-notif-date-time" class="p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500 col-span-2 md:col-span-1">
+                                <!-- Local -->
+                                <input type="text" id="input-notif-location" placeholder="Local/Vara" class="p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500 col-span-2 md:col-span-1">
+                                <!-- Notificar antes -->
+                                <select id="input-notify-before" class="p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500 col-span-2 md:col-span-1">
+                                    <option>1 hora antes</option>
+                                    <option>3 dias antes</option>
+                                    <option>7 dias antes</option>
+                                    <option>No dia</option>
+                                </select>
+                            </div>
+                            <button type="button" onclick="addNotification()" class="w-full px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition-colors font-medium">
+                                Adicionar Notificação/Prazo
+                            </button>
+                        </div>
+
+
+                        <!-- Botão Salvar (Ficha do Cliente) - NOVO: Adiciona ID e está disabled por padrão (Erro 2) -->
+                        <div class="mt-6 pt-4 border-t dark:border-gray-700 flex justify-end">
+                            
+                            <!-- Botão de Exclusão (REMOVIDO) 
+                            <button type="button" onclick="handleDeleteChat()" class="px-4 py-2 rounded-full text-white font-semibold bg-red-600 shadow-lg hover:bg-red-700 transition-colors flex items-center space-x-1">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                <span>Excluir Chat/Caso</span>
+                            </button>
+                            -->
+                            
+                            <!-- Botão Salvar -->
+                            <button type="submit" id="save-details-button" disabled class="px-6 py-2 rounded-full text-white font-semibold bg-green-500 shadow-lg hover:bg-green-600 transition-colors opacity-50 cursor-not-allowed">
+                                Salvar Ficha do Cliente
+                            </button>
+                        </div>
+                    </form>
+                </div>
+                
+                <!-- Conteúdo da Aba: ANOTAÇÕES DO CASO (ANTIGA TIMELINE) -->
+                <div id="tab-content-notes" class="tab-content hidden">
+                    <h3 class="text-xl font-semibold mb-4 text-purple-700 dark:text-purple-400">Diário do Caso (Anotações)</h3>
+                    
+                    <!-- Formulário para Nova Anotação -->
+                    <div class="p-4 border border-purple-300 dark:border-purple-700 rounded-lg bg-purple-50 dark:bg-primary-dark/50 mb-6">
+                        <textarea id="input-new-note" rows="3" placeholder="Escreva uma anotação sobre o caso (ex: Cliente ligou no dia 05/10/2025 para agendar reunião...)" class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500"></textarea>
+                        <div class="flex justify-end mt-2">
+                             <button type="button" onclick="addNote()" class="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors font-medium text-sm">
+                                Adicionar Anotação
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div id="notes-list" class="space-y-4 max-h-96 overflow-y-auto">
+                        <!-- Lista de anotações será renderizada aqui (renderNotesList) -->
+                    </div>
+                </div>
+                
+                <!-- NOVO CONTEÚDO DA ABA: MENSAGENS IMPORTANTES (PINS) -->
+                <div id="tab-content-pins" class="tab-content hidden">
+                    <h3 class="text-xl font-semibold mb-4 text-yellow-700 dark:text-yellow-400">Mensagens Favoritas (Pins)</h3>
+                    <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">Acesso rápido a trechos importantes da conversa marcados com o ícone de Pin.</p>
+                    <div id="pinned-messages-list" class="space-y-4 max-h-96 overflow-y-auto">
+                        <!-- Lista de mensagens favoritadas será renderizada aqui (renderPinnedMessagesList) -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Painel Central: Interface de Conversa (Ajusta Largura) -->
+            <div id="chat-panel" class="chat-panel w-full lg:w-3/5 flex flex-col bg-gray-50 dark:bg-primary-dark lg:border-r dark:lg:border-gray-700">
+                
+                <!-- Header do Chat -->
+                <div class="p-4 border-b dark:border-gray-700 relative flex justify-between items-center">
+                    <h3 id="chat-header-title" class="text-lg font-bold text-gray-700 dark:text-text-dark">
+                        Conversa WhatsApp
+                    </h3>
+                    
+                    <!-- Botões de controle no topo do Chat Panel -->
+                    <div class="flex items-center space-x-2">
+                        <!-- Botão Mostrar Ficha (Visível APENAS quando oculto - Correção Erro 2) -->
+                        <button id="toggle-details-button-chat" onclick="toggleDetailsPanel()" 
+                            class="text-sm font-semibold px-4 py-2 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-700 dark:text-white 
+                                   hover:bg-indigo-200 dark:hover:bg-indigo-600 transition-colors flex items-center space-x-1 hidden lg:hidden">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                            <span>Mostrar Ficha</span>
+                        </button>
+
+                         <!-- NOVO POSICIONAMENTO DO BOTÃO FECHAR -->
+                        <button id="close-modal-button" onclick="closeChatDetailsModal()" class="p-2 z-20 text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors bg-white dark:bg-secondary-dark rounded-full shadow-md" title="Fechar">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Área de Histórico de Chat -->
+                <div id="chat-history" class="flex-1 p-4 overflow-y-auto space-y-3">
+                    <!-- Mensagens simuladas serão renderizadas aqui -->
+                </div>
+
+                <!-- Input de Mensagem e Botões -->
+                <div class="p-4 border-t dark:border-gray-700 flex space-x-2">
+                    <form onsubmit="sendChatMessage(event)" class="flex flex-1 space-x-2">
+                        <div class="relative flex-1">
+                            <input type="text" id="chat-input" placeholder="Digite sua mensagem..." required class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-full dark:bg-secondary-dark dark:text-text-dark focus:ring-purple-500 focus:border-purple-500">
+                        </div>
+                        <button type="submit" class="p-2 rounded-full text-white gradient-bg hover:opacity-90 transition-opacity" title="Enviar Mensagem">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <!-- Painel Direito: Mensagens Rápidas (Painel Dedicado) -->
+            <div id="quick-replies-sidebar" class="quick-replies-sidebar w-full flex-shrink-0 p-4 overflow-y-auto bg-gray-100 dark:bg-secondary-dark/50 lg:w-[300px] lg:border-l dark:lg:border-gray-700">
+                <h4 class="text-lg font-bold text-gray-700 dark:text-text-dark border-b pb-2 mb-3">
+                    MENSAGENS RÁPIDAS
+                </h4>
+                <div id="quick-replies-content" class="space-y-3">
+                    <!-- Lista de mensagens rápidas renderizada por JS (renderChatQuickReplies) -->
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 7. MODAL DE QR CODE (Status de Conexão) -->
+    <div id="qr-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[40] hidden p-4" onclick="if(event.target.id === 'qr-modal') document.getElementById('qr-modal').classList.add('hidden')">
+        <div class="bg-white dark:bg-secondary-dark p-8 rounded-xl shadow-2xl text-center transition-all duration-300 transform scale-100 w-full max-w-sm">
+            <div id="qr-content">
+                <!-- Conteúdo dinâmico será injetado aqui pelo JS (status/QR Code) -->
+            </div>
+        </div>
+    </div>
+    
+    <!-- NOVO MODAL: Dashboard de Prazos Urgentes -->
+    <div id="deadlines-modal" class="fixed inset-0 bg-black bg-opacity-50 dark:bg-opacity-70 flex justify-center items-center z-[40] hidden p-4" onclick="if(event.target.id === 'deadlines-modal') document.getElementById('deadlines-modal').classList.add('hidden')">
+        <div class="bg-gray-200 dark:bg-secondary-dark rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto transition-all duration-300 transform scale-100 p-6">
+            <div class="flex justify-between items-start border-b pb-3 mb-4 dark:border-gray-700">
+                <h2 class="text-2xl font-bold text-red-700 dark:text-red-400">🚨 Prazos e Audiências Urgentes</h2>
+                <button onclick="document.getElementById('deadlines-modal').classList.add('hidden')" class="text-gray-500 hover:text-red-500 dark:text-gray-400 dark:hover:text-red-400 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <p class="text-sm text-gray-700 dark:text-gray-300 mb-4">Lista de eventos agendados para os próximos 30 dias. Clique em um item para abrir o chat do cliente.</p>
+            
+            <div id="deadlines-list" class="space-y-3">
+                <!-- Prazos urgentes serão injetados aqui -->
+            </div>
+        </div>
+    </div>
+    
+</body>
+</html>
